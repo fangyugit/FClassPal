@@ -3302,10 +3302,46 @@ if ($('setBgBlur')) $('setBgBlur').addEventListener('input', (e) => applyBgBlur(
 
 /* ---------- 全局字体（v2.6.8） ----------
  * config.font = { family, weight, size, spacing }：
- *   family  系统字体名（'' = 跟随系统），主进程枚举注册表；写 body 的 --app-font
+ *   family  系统字体名（'' = 跟随系统），写 body 的 --app-font
  *   weight  0 = 各处原值；非 0 时全文统一成该字重（--app-fw）
  *   size    百分比，html 基准字号乘数（--font-scale），全文 rem 跟着缩放
  *   spacing px 增量，挂 body 行内 letter-spacing 随继承走 */
+/* v2.6.9f：字体列表改为前端 canvas 探测为主。原来只靠 Windows 主进程 reg 枚举
+ * （API.fontsList），安卓端没有该方法 → 两端下拉都只剩"跟随系统"。这里内置候选表
+ * 逐个和基准字体比文本宽度，宽度不同即系统装有该字体；探测失败也整表兜底，
+ * 保证下拉永远有字体可选（浏览器对不存在的字体自动回退，无害）。 */
+const FONT_CANDIDATES = [
+  'Microsoft YaHei', '微软雅黑', 'SimSun', '宋体', 'SimHei', '黑体',
+  'Microsoft JhengHei', 'DengXian', '等线', 'KaiTi', '楷体', 'FangSong', '仿宋',
+  'NSimSun', 'PMingLiU', 'PingFang SC', 'Heiti SC', 'STHeiti', 'Songti SC',
+  'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Source Han Sans SC',
+  '思源黑体', 'WenQuanYi Micro Hei', 'Droid Sans Fallback',
+  'Arial', 'Arial Black', 'Times New Roman', 'Calibri', 'Cambria', 'Consolas',
+  'Segoe UI', 'Verdana', 'Tahoma', 'Courier New', 'Georgia', 'Comic Sans MS',
+  'Impact', 'Trebuchet MS', 'Lucida Console', 'Helvetica', 'Roboto', 'Menlo',
+  'Monaco', 'DejaVu Sans', 'Liberation Sans', 'Ubuntu'
+];
+function probeSystemFonts() {
+  try {
+    const cv = document.createElement('canvas');
+    const ctx = cv.getContext && cv.getContext('2d');
+    if (!ctx || typeof ctx.measureText !== 'function') return FONT_CANDIDATES.slice();
+    const sample = 'mmmmmmmmmmlliWWW@#0123';
+    const bases = ['monospace', 'sans-serif', 'serif'];
+    const baseW = {};
+    bases.forEach((b) => { ctx.font = '72px ' + b; baseW[b] = ctx.measureText(sample).width; });
+    const found = [];
+    FONT_CANDIDATES.forEach((name) => {
+      const clean = String(name).replace(/"/g, '');
+      const detected = bases.some((b) => {
+        ctx.font = '72px "' + clean + '", ' + b;
+        return Math.abs(ctx.measureText(sample).width - baseW[b]) > 0.5;
+      });
+      if (detected) found.push(name);
+    });
+    return found.length ? found : FONT_CANDIDATES.slice();
+  } catch (e) { return FONT_CANDIDATES.slice(); }
+}
 function ensureFontConfig() {
   if (!config.font || typeof config.font !== 'object') {
     config.font = { family: '', weight: 0, size: 100, spacing: 0 };
@@ -3367,16 +3403,25 @@ function syncFontControls() {
     const sys = document.createElement('option');
     sys.value = ''; sys.textContent = '跟随系统';
     sel.appendChild(sys);
+    /* v2.6.9f：前端探测立即铺一份，两端都不再依赖主进程 reg 枚举 */
+    const addOpts = (list) => {
+      const have = new Set(Array.from(sel.options).map((o) => o.value));
+      (list || []).forEach((name) => {
+        if (!name || have.has(name)) return;
+        have.add(name);
+        const o = document.createElement('option');
+        o.value = name; o.textContent = name;
+        sel.appendChild(o);
+      });
+    };
+    addOpts(probeSystemFonts());
+    /* Windows 主进程 reg 枚举更全，异步补齐；安卓端没有该方法也无妨，探测已铺好 */
     if (typeof API.fontsList === 'function') {
       API.fontsList().then((list) => {
         const cur = sel.value;
-        (list || []).forEach((name) => {
-          const o = document.createElement('option');
-          o.value = name; o.textContent = name;
-          sel.appendChild(o);
-        });
+        addOpts(list);
         sel.value = cur;
-      }).catch(() => { /* 枚举失败就只有"跟随系统" */ });
+      }).catch(() => { /* 枚举失败也不影响，前端探测已可用 */ });
     }
   }
   sel.value = f.family || '';
