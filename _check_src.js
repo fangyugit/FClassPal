@@ -9,9 +9,10 @@ const preloadSrc = fs.readFileSync('preload.js','utf-8').toString();
 const mapJs = (() => { try { return fs.readFileSync('renderer/lg-displacement-map.js','utf-8').toString(); } catch (e) { return ''; } })();
 // v1.8：预打包好的 Monet 库（单个 CJS 文件），必须真的进了 asar
 const mapJs2 = (() => { try { return fs.readFileSync('vendor/monet.js','utf-8').toString(); } catch (e) { return ''; } })();
-/* v2.6.5：liquid glass 主题的透镜位移场生成器。它是渲染层的 <script>，
- * 漏进 build.files 的表现是"新主题边框不折"（滤镜拿不到贴图 → 退回磨砂）。 */
-const lens2 = (() => { try { return fs.readFileSync('renderer/lg2-lens.js','utf-8').toString(); } catch (e) { return ''; } })();
+/* v2.6.5：liquid glass 主题的透镜位移场生成器。v2.6.9 起并入 lg-displacement-map.js
+ * （同为渲染层 <script>，少一次加载），所以从这里读；漏进 build.files 的表现是
+ * "新主题边框不折"（滤镜拿不到贴图 → 退回磨砂）。 */
+const lens2 = (() => { try { return fs.readFileSync('renderer/lg-displacement-map.js','utf-8').toString(); } catch (e) { return ''; } })();
 /* v2.6.4：局域网服务必须真的进了 asar —— 它是 main.js 的运行时 require，
  * 漏进 build.files 的开发态全绿、打包态直接启动崩溃（v2.4.6 踩过的坑）。 */
 const lan = (() => { try { return fs.readFileSync('lan-server.js','utf-8').toString(); } catch (e) { return ''; } })();
@@ -172,8 +173,8 @@ const checks = [
     html.includes('id="glassWarp"') && html.includes('id="glassVeil"') &&
     /glass-warp[\s\S]{0,400}glass-veil/.test(html)],
   ['html: 实时模糊开关 + 状态行', html.includes('id="setRealtime"') && html.includes('id="realtimeInfo"')],
-  ['html: 贴图脚本先于 app.js 加载',
-    /lg-displacement-map\.js[\s\S]{0,400}?lg2-lens\.js[\s\S]{0,200}?app\.js/.test(html)],
+  ['html: 贴图脚本先于 app.js 加载（v2.6.9 起透镜场已并入同一脚本，只剩一个 <script>）',
+    /<script src="lg-displacement-map\.js"><\/script>\s*<script src="app\.js"><\/script>/.test(html)],
   ['asar: 位移贴图已随包（v2.3.0 起 PNG dataURL，JPEG 已不被 feImage 渲染）', /LG_DISPLACEMENT_MAP\s*=\s*'data:image\/png;base64,/.test(mapJs)],
   ['css: 滤镜挂在 .glass-warp（非 ::before）',
     /url\(#liquidGlass\)/.test(css) && /body\.lg-ready \.glass-warp/.test(css)],
@@ -1380,7 +1381,8 @@ const checks = [
     /Math\.sin\(Math\.PI \* t\)/.test(lens2) &&
     /data\[k \+ 3\] = 255/.test(lens2) &&
     /var nx = -gx \/ gl/.test(lens2) &&
-    html.includes('lg2-lens.js')],
+    /root\.LG2_LENS\s*=/.test(lens2) &&
+    !html.includes('src="lg2-lens.js"')],
   ['v2.6.5: 按真实尺寸现算（改尺寸/圆角要重算，120ms 节流）',
     /function paintLensMap\(\)/.test(app) && /function refreshLensMap\(\)/.test(app) &&
     /setTimeout\(paintLensMap, 120\)/.test(app) &&

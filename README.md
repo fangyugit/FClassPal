@@ -2,7 +2,7 @@
 
 > FClassPal是一个主要为班级大屏打造的桌面快捷方式启动器小部件 可用于替代希沃管家助手/桌面助手
 
-![平台](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android%20%C2%B7%20WearOS-blue) ![Electron](https://img.shields.io/badge/Electron-31-47848F) ![测试](https://img.shields.io/badge/tests-1008%20assertions-brightgreen) ![版本](https://img.shields.io/badge/version-2.6.8-orange) ![许可](https://img.shields.io/badge/license-MIT-lightgrey)
+![平台](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android%20%C2%B7%20WearOS-blue) ![Electron](https://img.shields.io/badge/Electron-31-47848F) ![测试](https://img.shields.io/badge/tests-1008%20assertions-brightgreen) ![版本](https://img.shields.io/badge/version-2.6.9-orange) ![许可](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **FClassPal**是一个常驻桌面的启动器小部件，用于替代希沃管家助手/桌面助手 把常用的应用、文件、文件夹和网页钉在桌面一角，顺手管理 U 盘的弹出。无任务栏图标——右键或长按唤醒菜单，其余时间安静地贴在桌面上。
 
@@ -110,17 +110,17 @@ node _mksrccheck.js && node _check_src.js    # 由 _check.js 生成源码版，�
 
 | 平台 | 产物 | 处理器架构 |
 |---|---|---|
-| Windows | [FClassPal-2.6.8.exe](https://github.com/fangyugit/FclassPal/releases/download/v2.6.8/FClassPal-2.6.8.exe)（2.6.8 正式版单文件） | x64 |
-| Linux | [FClassPal-2.6.8-linux-x64.tar.gz](https://github.com/fangyugit/FclassPal/releases/download/v2.6.8/FClassPal-2.6.8-linux-x64.tar.gz) | x64 |
-| Linux | [FClassPal-2.6.8-linux-arm64.tar.gz](https://github.com/fangyugit/FclassPal/releases/download/v2.6.8/FClassPal-2.6.8-linux-arm64.tar.gz) | arm64 |
-| Linux | [FClassPal-2.6.8-linux-loong64.tar.gz](https://github.com/fangyugit/FclassPal/releases/download/v2.6.8/FClassPal-2.6.8-linux-loong64.tar.gz)（适配龙芯架构） | LoongArch64 |
-| macOS | [FClassPal-2.6.8-mac-x64.dmg](https://github.com/fangyugit/FclassPal/releases/download/v2.6.8/FClassPal-2.6.8-mac-x64.dmg) / `.zip`（CI 构建自动附加） | Intel x64 |
-| macOS | [FClassPal-2.6.8-mac-arm64.dmg](https://github.com/fangyugit/FclassPal/releases/download/v2.6.8/FClassPal-2.6.8-mac-arm64.dmg) / `.zip`（CI 构建自动附加） | Apple 芯片（M 系列） |
-| Android | [FClassPal-2.6.8-android.apk](https://github.com/fangyugit/FclassPal/releases/download/v2.6.8/FClassPal-2.6.8-android.apk)（2.6.8 正式版，18 套主题内置，融合 WearOS 界面） | arm64 / armv7 / x86_64 |
+| Windows | [FClassPal-2.6.9.exe](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9.exe)（2.6.9 正式版单文件） | x64 |
+| Linux | [FClassPal-2.6.9-linux-x64.tar.gz](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9-linux-x64.tar.gz) | x64 |
+| Linux | [FClassPal-2.6.9-linux-arm64.tar.gz](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9-linux-arm64.tar.gz) | arm64 |
+| Linux | [FClassPal-2.6.9-linux-loong64.tar.gz](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9-linux-loong64.tar.gz)（适配龙芯架构） | LoongArch64 |
+| macOS | [FClassPal-2.6.9-mac-x64.dmg](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9-mac-x64.dmg) / `.zip`（CI 构建自动附加） | Intel x64 |
+| macOS | [FClassPal-2.6.9-mac-arm64.dmg](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9-mac-arm64.dmg) / `.zip`（CI 构建自动附加） | Apple 芯片（M 系列） |
+| Android | [FClassPal-2.6.9-android.apk](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9-android.apk)（2.6.9 正式版，18 套主题内置，融合 WearOS 界面） | arm64 / armv7 / x86_64 |
 | WearOS | [FClassPal-2.6.5A-wearos.apk](https://github.com/fangyugit/FclassPal/releases/download/v2.6.5/FClassPal-2.6.5A-wearos.apk)（手表端原生应用，需与电脑或手机同一 Wi-Fi；带应用图标与最近使用） | Wear OS 2 及以上，方屏 / 圆屏 |
 
-**2.6.8 正式版打了 Windows + Linux + macOS + Android**（Linux 三架构 x64 / arm64 / loong64，
-2026-11-18 补齐重打），见 [v2.6.8 发布页](https://github.com/fangyugit/FclassPal/releases/tag/v2.6.8)；
+**2.6.9 正式版打了 Windows + Linux + macOS + Android**（Linux 三架构 x64 / arm64 / loong64），
+见 [v2.6.9 发布页](https://github.com/fangyugit/FclassPal/releases/tag/v2.6.9)；
 只有手表端产物仍是 [v2.6.5](https://github.com/fangyugit/FclassPal/releases/tag/v2.6.5) 那一批
 （更早的见 [全部版本](https://github.com/fangyugit/FclassPal/releases)）
 

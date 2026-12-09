@@ -4647,3 +4647,86 @@ body.is-android #rowThemeManage { display: none; }
 /* 界面版本行：只在安卓显示（桌面没有"降级界面"这回事） */
 #rowWearUi { display: none; }
 body.is-android #rowWearUi { display: flex; }
+
+/* ============ 无障碍状态兜底（v2.6.9c） ============
+ * 依据 Apple 液态玻璃审查清单（liquid-glass.md › Review checklist 第 5 条）：
+ *   Reduce Transparency 要落到不透明兜底，Increase Contrast 要强化填充与描边。
+ * CSS 画的玻璃**不会**自己响应这两个系统设置（只有 macOS 的原生 vibrancy 会），
+ * 样式层不手动接住，开了「减少透明度」界面照样一片糊。
+ *
+ * ※ --glass-alpha 由 app.js 写在 body 行内（applyOpacity 与启动恢复两处），
+ *   行内声明在普通作者层里优先级最高，媒体查询不加 !important 根本压不住。
+ *   顶到 1 之后四套平面主题的 --t-veil = calc(A + B * 1) 正好落到完全不透明；
+ *   玻璃族的面纱本身是稀薄设计（0.14~0.38 白），alpha=1 仍然透，另补实底。
+ * ※ 各主题的 body.theme-xxx .glass-veil 是 (0,2,1)，比这里的 .glass-veil 高，
+ *   所以凡是要压过主题的属性一律带 !important，否则形同没写。 */
+@media (prefers-reduced-transparency: reduce) {
+  body { --glass-alpha: 1 !important; }
+
+  /* 一切 CSS 模糊就地关掉。用通配而不是逐个点名的原因：第三方主题包（.theme-x）
+   * 自己也会写 backdrop-filter，点名必然漏一套。widget 的 DOM 只有几百个节点，
+   * 这条通配的代价可以忽略。 */
+  *,
+  *::before,
+  *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* 折射走的是 filter 不是 backdrop-filter，单独关。
+   * 只能从 body.lg-ready 这一层写，裸写 .glass-warp 会被 (0,2,1) 那条原规则压回去。 */
+  body.lg-ready .glass-warp {
+    filter: none !important;
+    -webkit-filter: none !important;
+  }
+
+  /* 玻璃族面纱补不透明底：给一块接近纸面的实色。
+   * 只作用在 .theme-glass 上，四套平面主题继续走自己的 --t-veil，不串味。 */
+  body.theme-glass .glass-veil {
+    background: linear-gradient(158deg, #f6f8fe 0%, #eaeffa 100%) !important;
+  }
+
+  /* 菜单 / 面板 / 模态 / 提示条 / 悬停条本来是 0.86~0.92 的白加模糊，
+   * 摘掉模糊后把最底下那层颜色补实（上面那层径向受光渐变保留不动）。 */
+  .ctx-menu,
+  .panel,
+  .modal-card,
+  .toast,
+  .opacity-bar {
+    background-color: #fbfcff !important;
+  }
+}
+
+/* ============ 增强对比度（v2.6.9c） ============
+ * 对应同一份清单的 "stronger fills and borders"。
+ * --text-soft (#5a6a96) 在白底 5.33:1 已经过关，但它大量落在 55% 玻璃上，
+ * 背后是什么颜色控制不了；系统一旦要求增强对比就加深一档到 #3d4d78（白底 8.30:1）。 */
+@media (prefers-contrast: more) {
+  /* 主题各自覆盖过 --text-soft（md3 / fluent / miuix / harmony 都有），
+   * 不带 !important 会被 body.theme-xxx 压住。 */
+  body { --text-soft: #3d4d78 !important; }
+
+  /* 描边加粗，颜色沿用主题语义色，只提宽度不硬改色。
+   * ※ 必须写 2px 不能写 1.5px：Chromium 会把 border-width 向下取整到整像素，
+   *   1.5px 计算出来还是 1px，等于没改（headless 实测坐实）。 */
+  .glass-veil { border-width: 2px !important; }
+  .ctx-menu,
+  .panel,
+  .modal-card,
+  .toast { border-color: rgba(40, 66, 130, 0.42) !important; }
+  /* 分隔线走的是 background 不是 border，两种都覆盖到 */
+  .ctx-sep { background: rgba(40, 66, 130, 0.35) !important; }
+  .panel-rail { border-right-color: rgba(40, 66, 130, 0.35) !important; }
+}
+
+/* ============ 键盘焦点环（v2.6.9c） ============
+ * 之前只有 .tselect-btn / .theme-select / fluent / harmony 各自打了补丁，
+ * 默认的玻璃主题下 .ctx-item、.primary-btn、.ghost-btn、.seg-btn 一个焦点环都没有
+ * —— 键盘用户 Tab 过去看不见自己在哪（accessibility.md：桌面端要能纯键盘操作）。
+ * 用 :focus-visible 而不是 :focus：鼠标点不出环，只有键盘走查才出现。 */
+button:focus-visible,
+[role="button"]:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
