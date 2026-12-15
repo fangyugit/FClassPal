@@ -1894,6 +1894,7 @@ const checks = [
     main.includes('function fcpCmpVer(a, b)') &&
     main.includes('function fcpVerLabel(v)') &&
     main.includes("const fm = /^fix(\\d+)$/i.exec(pre)") &&
+    main.includes("if (parts.length === 4) { fix = parseInt(parts.pop(), 10) || 0; core = parts.join('.'); }") &&
     main.includes('const fd = (a.fix || 0) - (b.fix || 0)') &&
     main.includes('if (pre && channel !== \'pre\') return null;') &&
     main.includes('const parse = (tag) => fcpParseVer(tag, channel);') &&

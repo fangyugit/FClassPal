@@ -2903,15 +2903,20 @@ function updateAsset(release) {
 /* v2.6.9-fix2：版本解析/比较提到模块级，check-update 与 update-download 共用。
  * ★ -fixN 是「修订号」不是 semver 预发布：2.6.9 < 2.6.9-fix1 < 2.6.9-fix2。
  *   fix1 那版把它当预发布，stable 通道整个过滤掉 + cmpVer 判裸版更新，
- *   于是装着 fix1 的用户被提示「更新到 2.6.9」（看着像 2.6.9 比 fix1 新）。 */
+ *   于是装着 fix1 的用户被提示「更新到 2.6.9」（看着像 2.6.9 比 fix1 新）。
+ * ★ 旧客户端只认纯数字 tag，看不到 -fixN。为了让旧版也能检测到本次修复，
+ *   另发了四段数字载体 tag「v2.6.9.2」（与 fix2 同一份包）。这里把四段数字的
+ *   末段映射为 fix 号，使 2.6.9.2 ≡ 2.6.9-fix2，避免 fix2 用户被重复提示更新。 */
 function fcpParseVer(tag, channel) {
   const raw = String(tag || '').replace(/^v/i, '').trim();
   const m = /^(\d+(?:\.\d+){1,3})(?:-([0-9A-Za-z.-]+))?$/.exec(raw);
   if (!m) return null;                       // 认不出的 tag 一律不算
-  const core = m[1];
+  let core = m[1];
   if (core === '4.9.9') return null;         // 用户历史手改的假版本，拉黑
   let pre = m[2] || '';
   let fix = 0;
+  const parts = core.split('.');
+  if (parts.length === 4) { fix = parseInt(parts.pop(), 10) || 0; core = parts.join('.'); } // 四段数字末段=fix
   const fm = /^fix(\d+)$/i.exec(pre);
   if (fm) { fix = parseInt(fm[1], 10) || 0; pre = ''; }  // -fixN 归为修订号
   if (pre && channel !== 'pre') return null; // 真预发布（beta 等）只在 pre 通道参与
