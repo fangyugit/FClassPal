@@ -1887,8 +1887,27 @@ const checks = [
     app.includes('API.downloadUpdate(opts)') && app.includes('API.installUpdate()') &&
     app.includes('API.onUpdateProgress((p)') && app.includes('API.openUpdateDownload()')],
   ['v2.6.9-fix1: 正式 release 可被稳定通道识别',
-    main.includes("latest: best.v.core + (best.v.pre ? '-' + best.v.pre : '')") &&
+    main.includes('latest: fcpVerLabel(best.v)') &&
     main.includes('function updateAsset(release)') && /asset,\s*downloadSize:/.test(main)],
+  ['v2.6.9-fix2: -fixN 当修订号（stable 通道放行 + fix2>fix1>裸版）',
+    main.includes('function fcpParseVer(tag, channel)') &&
+    main.includes('function fcpCmpVer(a, b)') &&
+    main.includes('function fcpVerLabel(v)') &&
+    main.includes("const fm = /^fix(\\d+)$/i.exec(pre)") &&
+    main.includes('const fd = (a.fix || 0) - (b.fix || 0)') &&
+    main.includes('if (pre && channel !== \'pre\') return null;') &&
+    main.includes('const parse = (tag) => fcpParseVer(tag, channel);') &&
+    main.includes('const cmpVer = fcpCmpVer;') &&
+    main.includes('latest: fcpVerLabel(best.v)')],
+  ['v2.6.9-fix2: downloadUpdate 按版本号选最高（不看列表顺序）',
+    main.includes('.map((x) => ({ r: x, v: fcpParseVer(x.tag_name, channel) }))') &&
+    main.includes('cand.sort((a, b) => fcpCmpVer(b.v, a.v));') &&
+    main.includes('const latest = cand.length ? cand[0].r : null;')],
+  ['v2.6.9-fix2: toast 挂 body + fixed 浮在设置面板之上',
+    app.includes("document.querySelector('body > .toast')") &&
+    app.includes('document.body.appendChild(t);') &&
+    /position:\s*fixed;[\s\S]{0,160}left:\s*50%;[\s\S]{0,40}bottom:\s*60px/.test(css) &&
+    /\.toast \{[\s\S]{0,320}z-index:\s*100/.test(css)],
 ];
 let bad = 0;
 checks.forEach((c) => {

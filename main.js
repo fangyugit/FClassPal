@@ -2900,6 +2900,50 @@ function updateAsset(release) {
     /\.exe$/i.test(String(a.browser_download_url || ''))) || null;
 }
 
+/* v2.6.9-fix2：版本解析/比较提到模块级，check-update 与 update-download 共用。
+ * ★ -fixN 是「修订号」不是 semver 预发布：2.6.9 < 2.6.9-fix1 < 2.6.9-fix2。
+ *   fix1 那版把它当预发布，stable 通道整个过滤掉 + cmpVer 判裸版更新，
+ *   于是装着 fix1 的用户被提示「更新到 2.6.9」（看着像 2.6.9 比 fix1 新）。 */
+function fcpParseVer(tag, channel) {
+  const raw = String(tag || '').replace(/^v/i, '').trim();
+  const m = /^(\d+(?:\.\d+){1,3})(?:-([0-9A-Za-z.-]+))?$/.exec(raw);
+  if (!m) return null;                       // 认不出的 tag 一律不算
+  const core = m[1];
+  if (core === '4.9.9') return null;         // 用户历史手改的假版本，拉黑
+  let pre = m[2] || '';
+  let fix = 0;
+  const fm = /^fix(\d+)$/i.exec(pre);
+  if (fm) { fix = parseInt(fm[1], 10) || 0; pre = ''; }  // -fixN 归为修订号
+  if (pre && channel !== 'pre') return null; // 真预发布（beta 等）只在 pre 通道参与
+  return { core, pre, fix, num: core.split('.').map((x) => parseInt(x, 10) || 0) };
+}
+/* a 比 b 新 → 正数；同版本 → 0 */
+function fcpCmpVer(a, b) {
+  for (let i = 0; i < 4; i++) {
+    const d = (a.num[i] || 0) - (b.num[i] || 0);
+    if (d) return d;
+  }
+  const fd = (a.fix || 0) - (b.fix || 0);   // fix2 > fix1 > 裸版(fix0)
+  if (fd) return fd;
+  if (a.pre === b.pre) return 0;
+  if (!a.pre) return 1;                     // 裸版比同号预发布新
+  if (!b.pre) return -1;
+  const as = a.pre.split('.'), bs = b.pre.split('.');
+  for (let i = 0; i < Math.max(as.length, bs.length); i++) {
+    const x = as[i], y = bs[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+    if (xn && yn) { const d = Number(x) - Number(y); if (d) return d; continue; }
+    if (xn !== yn) return xn ? -1 : 1;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+function fcpVerLabel(v) {
+  return v.core + (v.fix ? '-fix' + v.fix : (v.pre ? '-' + v.pre : ''));
+}
+
 ipcMain.handle('check-update', async (_e, opts) => {
   const current = app.getVersion();
   /* v2.6.2：调试模式允许自定义更新服务器（自建镜像 / 内网 GitHub API 代理）。
@@ -2931,45 +2975,12 @@ ipcMain.handle('check-update', async (_e, opts) => {
       list = [await call(repoPath + '/latest')];
     }
     if (!Array.isArray(list)) list = [list];
-    /* v2.6.9：通道 —— stable 只比正式版；pre 连 -beta 这类预发布一起比。
-     * 版本解析带 prerelease 段（2.6.9-beta），比较规则照 semver：
-     * 先比数字段，同号时「有预发布后缀」的**小于**裸版本（2.6.9-beta < 2.6.9），
-     * 两个都带后缀就逐段比（数字段按数值，字母段按字典序）。 */
+    /* v2.6.9-fix2：通道与版本比较统一走模块级 fcpParseVer / fcpCmpVer。
+     * stable 通道放行 -fixN 修订号（2.6.9-fix2 > fix1 > 2.6.9），
+     * 只过滤 beta 这类真预发布；4.9.9 假版本继续拉黑。 */
     const channel = opts && opts.channel === 'pre' ? 'pre' : 'stable';
-    const parse = (tag) => {
-      const raw = String(tag || '').replace(/^v/i, '').trim();
-      const m = /^(\d+(?:\.\d+){1,3})(?:-([0-9A-Za-z.-]+))?$/.exec(raw);
-      if (!m) return null;                       // 4.9.9-Pre 之类认不出的一律不算
-      const core = m[1];
-      /* v2.6.9：4.9.9-Pre 是用户当年手改名字的历史 release，不是真版本。
-       * 预发布解析放开后 pre 通道又会把它当成“最新版”（4.9.9 > 2.6.x），
-       * 这里直接拉黑整个 4.9.9。 */
-      if (core === '4.9.9') return null;
-      const pre = m[2] || '';
-      if (pre && channel !== 'pre') return null; // 稳定通道里预发布不参与比较
-      return { core, pre, num: core.split('.').map((x) => parseInt(x, 10) || 0) };
-    };
-    /* a 比 b 新 → 正数；同版本 → 0 */
-    const cmpVer = (a, b) => {
-      for (let i = 0; i < 4; i++) {
-        const d = (a.num[i] || 0) - (b.num[i] || 0);
-        if (d) return d;
-      }
-      if (a.pre === b.pre) return 0;
-      if (!a.pre) return 1;      // 裸版本比同号预发布新
-      if (!b.pre) return -1;
-      const as = a.pre.split('.'), bs = b.pre.split('.');
-      for (let i = 0; i < Math.max(as.length, bs.length); i++) {
-        const x = as[i], y = bs[i];
-        if (x === undefined) return -1;
-        if (y === undefined) return 1;
-        const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
-        if (xn && yn) { const d = Number(x) - Number(y); if (d) return d; continue; }
-        if (xn !== yn) return xn ? -1 : 1;
-        if (x !== y) return x < y ? -1 : 1;
-      }
-      return 0;
-    };
+    const parse = (tag) => fcpParseVer(tag, channel);
+    const cmpVer = fcpCmpVer;
     const cand = list
       .filter((r) => r && !r.draft)
       .filter((r) => channel === 'pre' || !r.prerelease)
@@ -2988,7 +2999,7 @@ ipcMain.handle('check-update', async (_e, opts) => {
     /* v2.6.2：把更新日志与落地页一起带回去 —— 渲染层要用它做更新弹窗 */
     const asset = updateAsset(best.r);
     return {
-      success: true, update, latest: best.v.core + (best.v.pre ? '-' + best.v.pre : ''), current, channel,
+      success: true, update, latest: fcpVerLabel(best.v), current, channel,
       latestTag: String(best.r.tag_name || ''),
       prerelease: !!best.r.prerelease,
       body: String(best.r.body || ''),
@@ -3079,7 +3090,14 @@ ipcMain.handle('update-download', async (e, opts) => {
     }
     const channel = opts && opts.channel === 'pre' ? 'pre' : 'stable';
     const list = Array.isArray(r) ? r : [r];
-    const latest = list.find((x) => x && !x.draft && (channel === 'pre' || !x.prerelease));
+    /* v2.6.9-fix2：与 check-update 同一套解析/比较选最高版本，别再用列表顺序。
+     * GitHub 列表顺序不保证（置顶/编辑会打乱），必须按版本号选，否则会下到旧包。 */
+    const cand = list
+      .filter((x) => x && !x.draft)
+      .map((x) => ({ r: x, v: fcpParseVer(x.tag_name, channel) }))
+      .filter((x) => x.v);
+    cand.sort((a, b) => fcpCmpVer(b.v, a.v));
+    const latest = cand.length ? cand[0].r : null;
     const asset = updateAsset(latest);
     if (!latest || !asset || !asset.browser_download_url) return { success: false, error: '最新 release 没有 Windows 安装包' };
     updateDownload = { token, running: true, reserving: false, file: temp, name: asset.name, url: asset.browser_download_url };

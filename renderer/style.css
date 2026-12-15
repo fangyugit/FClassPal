@@ -1319,7 +1319,11 @@ body.theme-glass.over-light .glass-veil {
 
 /* 提示气泡 */
 .toast {
-  position: absolute;
+  /* v2.6.9-fix2：toast 挂到 body 后改 fixed 相对视口定位。
+   * 原 absolute 相对 #widget，但 widget 的 isolation:isolate 形成独立层叠上下文，
+   * 会把 z-index:100 困在内部，设置面板（body 子级 z-index:50）一开就把 toast 盖住。
+   * 挂 body + fixed + z-index:100 才能真正浮在设置面板之上。 */
+  position: fixed;
   left: 50%;
   bottom: 60px;
   transform: translateX(-50%);

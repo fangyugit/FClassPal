@@ -187,7 +187,7 @@ const API = window.widgetAPI || (function () {
     getEnv: () => Promise.resolve({ transparent: true, platform: 'browser', release: '0' }),
     // 关于界面：预览模式没有主进程，版本号给个占位；链接用新窗口模拟
     /* 预览模式的版本号：与 package.json 保持一致（_check.js 有同源断言，别让它漂） */
-    getAppVersion: () => Promise.resolve('2.6.9-fix1'),
+    getAppVersion: () => Promise.resolve('2.6.9-fix2'),
     openExternal: (url) => { window.open(url, '_blank'); return Promise.resolve(true); },
     // 预览模式取不到真实壁纸：返回 null，让 #envLayer 用内置渐变基底，
     // MD3 则退回 CSS 里的 baseline 配色
@@ -605,12 +605,16 @@ function svgIcon(id, cls) {
 }
 
 let toastTimer;
+/* v2.6.9-fix2：toast 必须挂 body 而不是 #widget。
+ * .widget 有 isolation:isolate 会形成独立层叠上下文，挂在里面的 toast 即便
+ * z-index:100 也出不来，会被同为 body 子级、z-index:50 的设置面板盖住。
+ * 挂到 body 后与 .panel 同级，100 > 50 才能正确浮在设置面板之上。 */
 function toast(msg) {
-  let t = document.querySelector('.toast');
+  let t = document.querySelector('body > .toast');
   if (!t) {
     t = document.createElement('div');
     t.className = 'toast';
-    widget.appendChild(t);
+    document.body.appendChild(t);
   }
   t.textContent = msg;
   t.classList.add('show');
