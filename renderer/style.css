@@ -3853,6 +3853,8 @@ body.theme-glass.lg2 .sl-wrap input[type="range"]:active ~ .sl-bead {
 
 /* ---------- ④ 更新弹窗 / 调试台 ---------- */
 .update-card { max-width: 440px; }
+.update-status { margin-top: 10px; min-height: 1.2em; font-size: 0.8rem; line-height: 1.5; color: var(--text-soft); word-break: break-word; }
+.update-status.error { color: var(--danger, #c62828); }
 .update-head {
   display: flex;
   align-items: baseline;

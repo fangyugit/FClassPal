@@ -71,6 +71,15 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   /* v2.5.0：检测更新 + 恢复出厂（关于界面） */
   // v2.6.2：可传 { apiBase } 指定自定义更新服务器（调试模式）
   checkUpdate: (opts) => ipcRenderer.invoke('check-update', opts),
+  /* v2.6.9-fix1：应用内下载、校验、退出替换并重启 */
+  downloadUpdate: (opts) => ipcRenderer.invoke('update-download', opts),
+  installUpdate: () => ipcRenderer.invoke('update-install'),
+  openUpdateDownload: () => ipcRenderer.invoke('update-open-download'),
+  onUpdateProgress: (callback) => {
+    const handler = (_e, progress) => callback(progress);
+    ipcRenderer.on('update-progress', handler);
+    return () => ipcRenderer.removeListener('update-progress', handler);
+  },
   factoryReset: () => ipcRenderer.invoke('factory-reset'),
   // v2.6.2：调试台用 —— 在文件管理器里打开配置目录
   openConfigDir: () => ipcRenderer.invoke('open-config-dir'),

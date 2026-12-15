@@ -187,7 +187,7 @@ const API = window.widgetAPI || (function () {
     getEnv: () => Promise.resolve({ transparent: true, platform: 'browser', release: '0' }),
     // 关于界面：预览模式没有主进程，版本号给个占位；链接用新窗口模拟
     /* 预览模式的版本号：与 package.json 保持一致（_check.js 有同源断言，别让它漂） */
-    getAppVersion: () => Promise.resolve('2.6.9'),
+    getAppVersion: () => Promise.resolve('2.6.9-fix1'),
     openExternal: (url) => { window.open(url, '_blank'); return Promise.resolve(true); },
     // 预览模式取不到真实壁纸：返回 null，让 #envLayer 用内置渐变基底，
     // MD3 则退回 CSS 里的 baseline 配色
@@ -3778,16 +3778,42 @@ if (setDailyTheme) {
 
 /* ---------- 更新弹窗（v2.6.2）：把更新日志摆出来，忽略 / 去更新 ---------- */
 let updateInfo = null;
+let updateBusy = false;
+let updateProgressToken = '';
+function updateStatus(text, isError) {
+  const el = $('updateStatus');
+  if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('error', !!isError);
+}
+function syncUpdateButtons() {
+  const go = $('btnUpdateGo'), ignore = $('btnUpdateIgnore'), close = $('btnUpdateClose');
+  if (go) {
+    go.disabled = updateBusy;
+    go.textContent = updateBusy ? '处理中…' : '下载并安装';
+  }
+  if (ignore) ignore.disabled = updateBusy;
+  if (close) close.disabled = updateBusy;
+}
 function showUpdateDialog(r) {
   updateInfo = r;
+  updateBusy = false;
+  updateProgressToken = '';
   $('updateVer').textContent = 'v' + r.latest;
   $('updateCur').textContent = '当前 v' + r.current;
   const notes = $('updateNotes');
   const body = (r.body || '').trim();
   notes.textContent = body || '这个版本没有写更新日志，可以直接去发布页看。';
+  const fallback = $('btnUpdateFallback');
+  if (fallback) fallback.classList.add('hidden');
+  updateStatus(r.asset ? '点击“下载并安装”，完成后会校验文件并自动重启。' : '此版本没有 Windows 安装包，将打开发布页。');
+  syncUpdateButtons();
   $('updateModal').classList.remove('hidden');
 }
-function closeUpdateDialog() { $('updateModal').classList.add('hidden'); }
+function closeUpdateDialog() {
+  if (updateBusy) return;
+  $('updateModal').classList.add('hidden');
+}
 if ($('btnUpdateClose')) $('btnUpdateClose').addEventListener('click', closeUpdateDialog);
 if ($('btnUpdateIgnore')) {
   $('btnUpdateIgnore').addEventListener('click', () => {
@@ -3800,11 +3826,52 @@ if ($('btnUpdateIgnore')) {
   });
 }
 if ($('btnUpdateGo')) {
-  $('btnUpdateGo').addEventListener('click', () => {
-    /* GITHUB_URL 是脚本后半段定义的 const：处理器在用户点击时才跑，那时早已初始化 */
-    const url = (updateInfo && updateInfo.url) || (GITHUB_URL + '/releases');
-    API.openExternal(url);
-    closeUpdateDialog();
+  $('btnUpdateGo').addEventListener('click', async () => {
+    if (updateBusy || !updateInfo) return;
+    if (!updateInfo.asset || typeof API.downloadUpdate !== 'function') {
+      API.openExternal((updateInfo && updateInfo.url) || (GITHUB_URL + '/releases'));
+      closeUpdateDialog();
+      return;
+    }
+    updateBusy = true;
+    updateProgressToken = Math.random().toString(36).slice(2);
+    const token = updateProgressToken;
+    syncUpdateButtons();
+    updateStatus('正在下载更新…');
+    try {
+      const opts = { channel: updateChannel() };
+      if (config.updateApi) opts.apiBase = config.updateApi;
+      const r = await API.downloadUpdate(opts);
+      if (token !== updateProgressToken) return;
+      if (!r || !r.success) throw new Error((r && r.error) || '下载失败');
+      updateStatus('下载完成，正在校验并准备安装…');
+      const installed = await API.installUpdate();
+      if (!installed || !installed.success) throw new Error((installed && installed.error) || '安装失败');
+      updateStatus('更新已就绪，应用即将退出并重启…');
+      updateBusy = false;
+      syncUpdateButtons();
+    } catch (e) {
+      if (token !== updateProgressToken) return;
+      updateBusy = false;
+      syncUpdateButtons();
+      updateStatus('更新失败：' + (e && e.message || e) + '。可打开下载目录手动安装。', true);
+      const fallback = $('btnUpdateFallback');
+      if (fallback) fallback.classList.remove('hidden');
+    }
+  });
+}
+if ($('btnUpdateFallback')) {
+  $('btnUpdateFallback').addEventListener('click', () => {
+    if (typeof API.openUpdateDownload === 'function') API.openUpdateDownload();
+  });
+}
+if (typeof API.onUpdateProgress === 'function') {
+  API.onUpdateProgress((p) => {
+    if (!updateBusy || !p || !updateProgressToken) return;
+    const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
+    updateStatus(p.total
+      ? '正在下载：' + p.percent + '%（' + mb(p.received) + ' / ' + mb(p.total) + '）'
+      : '正在下载：' + mb(p.received));
   });
 }
 

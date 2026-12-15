@@ -1,6 +1,6 @@
 {
   "name": "FClassPal",
-  "version": "2.6.9",
+  "version": "2.6.9-fix1",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

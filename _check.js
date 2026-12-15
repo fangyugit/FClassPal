@@ -1869,6 +1869,28 @@ const checks = [
     app.includes("typeof API.themesInstallFiles === 'function'") &&
     app.includes('r.unsupported') &&
     app.includes("typeof API.themesInstall === 'function' ||")],
+  ['v2.6.9-fix1: 任务栏工具窗口 + 每条显示路径强制隐藏',
+    main.includes("type: process.platform === 'win32' ? 'toolbar' : undefined") &&
+    main.includes('function enforceTaskbarHidden()') &&
+    main.includes("mainWindow.on('show', enforceTaskbarHidden)") &&
+    main.includes("mainWindow.on('restore', enforceTaskbarHidden)") &&
+    /mainWindow\.on\('focus', \(\) => \{\s*enforceTaskbarHidden\(\);/.test(main)],
+  ['v2.6.9-fix1: 应用内下载安装全链路',
+    main.includes("ipcMain.handle('update-download'") &&
+    main.includes("ipcMain.handle('update-install'") &&
+    main.includes("crypto.createHash('sha256')") &&
+    main.includes("release-assets\\.githubusercontent\\.com") &&
+    main.includes("if (hash !== d.sha256) throw new Error('安装包已被修改，请重新下载')") &&
+    pre.includes("downloadUpdate: (opts) => ipcRenderer.invoke('update-download', opts)") &&
+    pre.includes("installUpdate: () => ipcRenderer.invoke('update-install')") &&
+    pre.includes("onUpdateProgress: (callback)")],
+  ['v2.6.9-fix1: 更新弹窗进度与手动安装兜底',
+    html.includes('id="updateStatus"') && html.includes('id="btnUpdateFallback"') &&
+    app.includes('API.downloadUpdate(opts)') && app.includes('API.installUpdate()') &&
+    app.includes('API.onUpdateProgress((p)') && app.includes('API.openUpdateDownload()')],
+  ['v2.6.9-fix1: 正式 release 可被稳定通道识别',
+    main.includes("latest: best.v.core + (best.v.pre ? '-' + best.v.pre : '')") &&
+    main.includes('function updateAsset(release)') && /asset,\s*downloadSize:/.test(main)],
 ];
 let bad = 0;
 checks.forEach((c) => {

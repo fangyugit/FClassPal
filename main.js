@@ -153,6 +153,15 @@ let renderDragging = false;
 let dragEndTimer = 0;          // set-dragging(false) 后的收尾延迟句柄（上面已用到）
 let lastProgrammaticMove = 0;  // 最近一次"渲染层叫我把窗口挪到这"的时间戳
 
+/* v2.6.9-fix1：skipTaskbar 只在创建时生效一次。普通窗口 show/restore/focus 时
+ * Windows 仍可能临时恢复任务栏按钮；工具窗口从 shell 层就不登记任务栏，
+ * 再在每条显示路径上强制隐藏，覆盖用户报的“偶尔冒出来”。 */
+function enforceTaskbarHidden() {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  try { if (win.isVisible() && !win.isMinimized()) win.setSkipTaskbar(true); } catch (e) { /* 旧平台忽略 */ }
+}
+
 function applyKeepBottom() {
   if (keepBottom && mainWindow && !mainWindow.isDestroyed() && !renderDragging) {
     try { mainWindow.moveBottom(); } catch (e) { /* 忽略 */ }
@@ -714,6 +723,7 @@ function createWindow() {
       ? path.join(__dirname, 'build', 'icon.ico')
       : undefined,
     alwaysOnTop: false,       // 置底小部件，永不置顶（旧配置里的 alwaysOnTop 不再生效）
+    type: process.platform === 'win32' ? 'toolbar' : undefined, // 工具窗口不登记任务栏
     skipTaskbar: true,        // 桌面小部件不出现在任务栏
     resizable: true,
     show: false,              // 等 ready-to-show 再显示，避免白闪
@@ -730,15 +740,19 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    enforceTaskbarHidden();
     applyKeepBottom();   // 首次显示就沉到底层
   });
 
   // 置底核心：窗口一获得焦点就会被系统提到前面，抢到焦点立刻压回去
   mainWindow.on('focus', () => {
+    enforceTaskbarHidden();
     if (keepBottom) {
       try { mainWindow.moveBottom(); } catch (e) { /* 忽略 */ }
     }
   });
+  mainWindow.on('show', enforceTaskbarHidden);
+  mainWindow.on('restore', enforceTaskbarHidden);
 
   // 窗口变化时保存（saveBounds 已提升到模块级，set-dragging 结束时也要用）
   mainWindow.on('resize', saveBounds);
@@ -786,6 +800,7 @@ function toggleWindow(forceShow) {
   if (!mainWindow) return;
   if (forceShow || !mainWindow.isVisible()) {
     mainWindow.show();
+    enforceTaskbarHidden();
     // 置底小部件不抢焦点；若允许置顶逻辑存在也不强制 focus
     if (keepBottom) applyKeepBottom();
   } else {
@@ -2879,6 +2894,12 @@ async function githubApi(pathname) {
   }
 }
 
+function updateAsset(release) {
+  const assets = release && Array.isArray(release.assets) ? release.assets : [];
+  return assets.find((a) => a && /^FClassPal-.*\.exe$/i.test(String(a.name || '')) &&
+    /\.exe$/i.test(String(a.browser_download_url || ''))) || null;
+}
+
 ipcMain.handle('check-update', async (_e, opts) => {
   const current = app.getVersion();
   /* v2.6.2：调试模式允许自定义更新服务器（自建镜像 / 内网 GitHub API 代理）。
@@ -2965,17 +2986,173 @@ ipcMain.handle('check-update', async (_e, opts) => {
     const cur = parse(current) || { core: current, pre: '', num: [0, 0, 0] };
     const update = cmpVer(best.v, cur) > 0;
     /* v2.6.2：把更新日志与落地页一起带回去 —— 渲染层要用它做更新弹窗 */
+    const asset = updateAsset(best.r);
     return {
-      success: true, update, latest: best.v.core, current, channel,
+      success: true, update, latest: best.v.core + (best.v.pre ? '-' + best.v.pre : ''), current, channel,
       latestTag: String(best.r.tag_name || ''),
       prerelease: !!best.r.prerelease,
       body: String(best.r.body || ''),
       url: String(best.r.html_url || ''),
-      publishedAt: String(best.r.published_at || '')
+      publishedAt: String(best.r.published_at || ''),
+      /* v2.6.9-fix1：只取 Windows 便携包；旧版拿不到这些字段也不影响检测。
+       * digest 由 GitHub 返回，下载后必须逐字节校验，不能“下完就装”。 */
+      asset,
+      downloadSize: asset ? Number(asset.size) || 0 : 0
     };
   } catch (e) {
     return { success: false, error: friendlyNetError(e) };
   }
+});
+
+/* ---------- 应用内下载与安装（v2.6.9-fix1） ----------
+ * 下载只允许 GitHub release 资产域，最多 5 次重定向；每 250ms 回传一次进度。
+ * 安装包仅保存在内存 token 对应的本次会话中，渲染层不能指定任意路径。
+ * 便携版采用「退出 → 校验 → 备份 → 原子替换 → 重启」，失败自动回滚并保留日志。 */
+let updateDownload = null;
+let updateDownloadSeq = 0;
+
+function updateDir() {
+  const dir = path.join(os.tmpdir(), 'FClassPal-updates');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function downloadToFile(url, dest, onProgress, redirects) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(url); } catch (e) { reject(new Error('下载地址无效')); return; }
+    if (u.protocol !== 'https:' || !/^(github\.com|release-assets\.githubusercontent\.com|objects\.githubusercontent\.com)$/i.test(u.hostname)) {
+      reject(new Error('下载地址不在 GitHub 资产域内')); return;
+    }
+    let settled = false;
+    const done = (err) => { if (!settled) { settled = true; err ? reject(err) : resolve(); } };
+    const request = https.get(u, { headers: { 'User-Agent': 'FClassPal/' + app.getVersion() }, timeout: 20000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if ((redirects || 0) >= 5) { done(new Error('下载重定向次数过多')); return; }
+        downloadToFile(new URL(res.headers.location, u).href, dest, onProgress, (redirects || 0) + 1)
+          .then(() => done(), (e) => done(e));
+        return;
+      }
+      if (res.statusCode !== 200) { res.resume(); done(new Error('下载失败：HTTP ' + res.statusCode)); return; }
+      const total = Number(res.headers['content-length']) || 0;
+      let received = 0, lastSent = 0;
+      const out = fs.createWriteStream(dest);
+      res.on('data', (chunk) => {
+        received += chunk.length;
+        const now = Date.now();
+        if (onProgress && now - lastSent >= 250) {
+          lastSent = now;
+          onProgress({ received, total, percent: total ? Math.min(100, Math.floor(received * 100 / total)) : 0 });
+        }
+      });
+      res.on('error', (e) => { out.destroy(); done(e); });
+      out.on('error', (e) => { res.destroy(); done(e); });
+      out.on('finish', () => done());
+      res.pipe(out);
+    });
+    request.on('timeout', () => request.destroy(new Error('下载超时')));
+    request.on('error', done);
+  });
+}
+
+ipcMain.handle('update-download', async (e, opts) => {
+  if (updateDownload && updateDownload.running) {
+    return { success: false, error: '已有更新正在下载，请等待完成' };
+  }
+  if (updateDownload && updateDownload.reserving) {
+    return { success: false, error: '正在获取更新信息，请稍候' };
+  }
+  const token = String(++updateDownloadSeq);
+  const temp = path.join(updateDir(), 'FClassPal-' + token + '.exe');
+  updateDownload = { token, running: true, reserving: true };
+  try {
+    const raw = opts && typeof opts.apiBase === 'string' ? opts.apiBase.trim() : '';
+    let r;
+    if (raw) {
+      const base = new URL(raw);
+      if (!/^https?:$/.test(base.protocol)) throw new Error('更新服务器地址无效');
+      r = await httpsJson(base.host, base.pathname.replace(/\/+$/, '') +
+        '/repos/' + GITHUB_REPO + '/releases?per_page=30', null, null, 9000);
+    } else {
+      r = await githubApi('/repos/' + GITHUB_REPO + '/releases?per_page=30');
+    }
+    const channel = opts && opts.channel === 'pre' ? 'pre' : 'stable';
+    const list = Array.isArray(r) ? r : [r];
+    const latest = list.find((x) => x && !x.draft && (channel === 'pre' || !x.prerelease));
+    const asset = updateAsset(latest);
+    if (!latest || !asset || !asset.browser_download_url) return { success: false, error: '最新 release 没有 Windows 安装包' };
+    updateDownload = { token, running: true, reserving: false, file: temp, name: asset.name, url: asset.browser_download_url };
+    const sender = e.sender;
+    await downloadToFile(asset.browser_download_url, temp, (p) => {
+      if (!sender.isDestroyed()) sender.send('update-progress', Object.assign({ token }, p));
+    });
+    const expected = String(asset.digest || '').replace(/^sha256:/i, '').toLowerCase();
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(temp)).digest('hex');
+    if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('发布资产缺少 SHA-256，已取消安装');
+    if (hash !== expected) throw new Error('下载文件校验失败（SHA-256 不匹配），已取消安装');
+    updateDownload = { token, running: false, file: temp, name: asset.name, sha256: hash };
+    return { success: true, token, name: asset.name, sha256: hash, path: temp };
+  } catch (err) {
+    try { if (fs.existsSync(temp)) fs.unlinkSync(temp); } catch (_) { /* 保留异常现场 */ }
+    updateDownload = null;
+    return { success: false, error: friendlyNetError(err) };
+  }
+});
+
+function psLiteral(value) { return "'" + String(value).replace(/'/g, "''") + "'"; }
+
+ipcMain.handle('update-install', async () => {
+  const d = updateDownload;
+  if (!d || d.running || !d.token || !d.file) {
+    return { success: false, error: '没有已校验的更新包，请先下载' };
+  }
+  if (!app.isPackaged || process.platform !== 'win32') {
+    return { success: false, error: '当前运行环境不支持自动安装，请手动运行下载的安装包' };
+  }
+  try {
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(d.file)).digest('hex');
+    if (hash !== d.sha256) throw new Error('安装包已被修改，请重新下载');
+    const target = process.execPath;
+    const backup = target + '.old';
+    const log = path.join(path.dirname(d.file), 'FClassPal-update.log');
+    const script = [
+      '$ErrorActionPreference = "Stop"',
+      'Start-Sleep -Milliseconds 500',
+      '$p = Get-Process -Id ' + process.pid + ' -ErrorAction SilentlyContinue',
+      'if ($p) { $p.WaitForExit() }',
+      'try {',
+      '  $h = (Get-FileHash -LiteralPath ' + psLiteral(d.file) + ' -Algorithm SHA256).Hash.ToLowerInvariant()',
+      '  if ($h -ne ' + psLiteral(d.sha256) + ') { throw "SHA256 mismatch" }',
+      '  if (Test-Path -LiteralPath ' + psLiteral(backup) + ') { Remove-Item -LiteralPath ' + psLiteral(backup) + ' -Force }',
+      '  Copy-Item -LiteralPath ' + psLiteral(target) + ' -Destination ' + psLiteral(backup) + ' -Force',
+      '  Copy-Item -LiteralPath ' + psLiteral(d.file) + ' -Destination ' + psLiteral(target) + ' -Force',
+      '  Start-Process -FilePath ' + psLiteral(target),
+      '  Remove-Item -LiteralPath ' + psLiteral(d.file) + ' -Force',
+      '} catch {',
+      '  $_ | Out-File -LiteralPath ' + psLiteral(log) + ' -Encoding utf8',
+      '  if (Test-Path -LiteralPath ' + psLiteral(backup) + ') { Copy-Item -LiteralPath ' + psLiteral(backup) + ' -Destination ' + psLiteral(target) + ' -Force }',
+      '}'
+    ].join('; ');
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+      Buffer.from(script, 'utf16le').toString('base64')], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+    updateDownload = null;
+    /* 安装脚本会等待本进程退出后再替换，因此这里必须主动退出，不能等用户再点托盘退出。
+     * 留 400ms 让 IPC 成功响应先回到渲染层。 */
+    setTimeout(() => { app.isQuitting = true; app.quit(); }, 400);
+    return { success: true, restarting: true };
+  } catch (err) {
+    return { success: false, error: String(err && err.message || err) };
+  }
+});
+
+ipcMain.handle('update-open-download', async () => {
+  if (!updateDownload || !updateDownload.file || !fs.existsSync(updateDownload.file)) {
+    return { success: false, error: '没有可打开的下载文件' };
+  }
+  await shell.showItemInFolder(updateDownload.file);
+  return { success: true };
 });
 
 /* ---------- F12 开发者工具（v2.6.9）----------
