@@ -319,6 +319,27 @@
         <span>分组</span>
         <button id="btnManageGroups" class="text-btn">管理分组</button>
       </div>
+      <!-- v2.7.0-beta1：多布局方案。当前配置迁移为「方案1」，下拉直接切换，
+           管理弹窗负责新增 / 重命名 / 复制 / 删除。 -->
+      <div class="row" id="rowScheme">
+        <span>布局方案</span>
+        <div class="btn-row">
+          <select id="schemeSelect" class="theme-select" aria-label="布局方案"></select>
+          <button id="btnSchemeManage" class="text-btn" type="button">管理</button>
+        </div>
+      </div>
+      <!-- v2.7.0-beta1：接管希沃管家原生桌面助手（写 HKLM 定制开关 hideAssistant，
+           点击时弹一次 UAC）。状态由主进程读注册表回显，不存进 config。 -->
+      <label class="row toggle" id="rowTakeoverSeewo">
+        <span>接管希沃管家助手</span>
+        <input type="checkbox" id="setTakeoverSeewo" />
+      </label>
+      <p class="row-hint hidden" id="takeoverHint"></p>
+      <!-- v2.7.0-beta1：CI 联动占位，功能尚未开放 -->
+      <div class="row is-disabled" id="rowCiLink">
+        <span>CI 联动</span>
+        <span class="val ci-soon">敬请期待</span>
+      </div>
       <div class="row">
         <span></span>
         <button id="btnResetPos" class="text-btn">重置窗口位置</button>
@@ -812,6 +833,16 @@
           <small class="field-tip">工具由希沃管家 / 桌面侧边栏提供；如果电脑上装的位置特殊，可把上方「目标」改成工具 exe 的完整路径</small>
         </div>
 
+        <!-- v2.7.0-beta1：网页链接可选在 FClassPal 自己的窗口内打开（不调用系统浏览器） -->
+        <div class="field hidden" id="webOpenField">
+          <span>打开方式</span>
+          <label class="layout-param toggle-inline">
+            <span>在 FClassPal 窗口内打开</span>
+            <input type="checkbox" id="itemWebInApp" />
+          </label>
+          <small class="field-tip">开启后点这个链接会在应用内窗口打开，不跳转系统浏览器</small>
+        </div>
+
         <!-- 图标：预设 / 自定义字符 / 本地图片 -->
         <div class="field">
           <span>图标</span>
@@ -908,6 +939,24 @@
         <div class="add-group-row">
           <input type="text" id="newGroupName" placeholder="新分组名称" />
           <button id="btnAddGroup" class="primary-btn">添加分组</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 布局方案管理弹窗（v2.7.0-beta1）：新增 / 切换 / 重命名 / 复制 / 删除。
+       每个方案独立保存分组、快捷方式与布局坐标，切换即整棵换掉。 -->
+  <div id="schemeModal" class="modal hidden">
+    <div class="modal-card small">
+      <div class="modal-header">
+        <span>布局方案</span>
+        <button class="panel-close" id="btnSchemeClose"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <ul id="schemeList" class="group-list"></ul>
+        <div class="add-group-row">
+          <input type="text" id="newSchemeName" placeholder="新方案名称" />
+          <button id="btnAddScheme" class="primary-btn">新增方案</button>
         </div>
       </div>
     </div>

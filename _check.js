@@ -1225,8 +1225,8 @@ const checks = [
     html.includes('data-act="sortAsc"') && html.includes('data-act="sortDesc"')],
   ['v2.4.6: 编辑模式菜单项只在编辑态露出', css.includes('body.edit-mode .ctx-menu .ctx-sort')],
   ['v2.4.6: 设置面板描述文字已清空（只留 JS 回填的 fixedPaletteHint + v2.6.2 每日主题说明）',
-    /* v2.6.8 又添了两条（模糊度说明 / 图标大小说明） */
-    (html.match(/class="row-hint/g) || []).length === 4 &&
+    /* v2.6.8 又添了两条（模糊度说明 / 图标大小说明）；v2.7.0-beta1 加接管提示 */
+    (html.match(/class="row-hint/g) || []).length === 5 &&
     html.includes('id="fixedPaletteHint"') && !html.includes('themeManageHint')],
   ['v2.4.6: 占用程序弹窗（三键：关闭占用并重试 / 直接重试 / 取消）',
     app.includes('showOccupiedDialog') && main.includes("'close-drive-occupants'") &&
@@ -1911,6 +1911,50 @@ const checks = [
     app.includes('document.body.appendChild(t);') &&
     /position:\s*fixed;[\s\S]{0,160}left:\s*50%;[\s\S]{0,40}bottom:\s*60px/.test(css) &&
     /\.toast \{[\s\S]{0,320}z-index:\s*100/.test(css)],
+  ['v2.7.0-beta1: 接管希沃管家助手（UAC 提权写 hideAssistant 双视图）',
+    html.includes('id="rowTakeoverSeewo"') && html.includes('id="setTakeoverSeewo"') &&
+    main.includes("ipcMain.handle('takeover-status'") &&
+    main.includes("ipcMain.handle('takeover-set'") &&
+    main.includes("const TAKEOVER_REG = 'SOFTWARE\\\\SeewoServiceCustom'") &&
+    main.includes("['query', 'HKLM\\\\' + TAKEOVER_REG, '/v', 'hideAssistant', '/reg:' + bits]") &&
+    main.includes("[Microsoft.Win32.RegistryView]::$view") &&
+    main.includes("SetValue('hideAssistant', $val, [Microsoft.Win32.RegistryValueKind]::DWord)") &&
+    main.includes('-Verb RunAs -WindowStyle Hidden -Wait') &&
+    pre.includes("takeoverStatus: () => ipcRenderer.invoke('takeover-status')") &&
+    pre.includes("setTakeoverSeewo: (on) => ipcRenderer.invoke('takeover-set', !!on)") &&
+    app.includes('async function syncTakeoverStatus()') &&
+    bridge.includes('takeoverStatus: function ()')],
+  ['v2.7.0-beta1: CI 联动占位显示敬请期待',
+    html.includes('id="rowCiLink"') && html.includes('class="row is-disabled" id="rowCiLink"') &&
+    html.includes('敬请期待') &&
+    app.includes("$('rowCiLink').addEventListener('click'")],
+  ['v2.7.0-beta1: 支持隐藏分组（数据保留、管理分组里可恢复）',
+    app.includes('if (g.hidden) return;') &&
+    app.includes("li.className = 'group-row' + (g.hidden ? ' is-hidden' : '')") &&
+    app.includes("g.hidden ? '显示' : '隐藏'") &&
+    css.includes('.group-row.is-hidden .group-row-name')],
+  ['v2.7.0-beta1: 多布局方案（现存迁移为方案1 + 新增/切换/改名/复制/删除）',
+    html.includes('id="rowScheme"') && html.includes('id="schemeSelect"') &&
+    html.includes('id="schemeModal"') && html.includes('id="btnAddScheme"') &&
+    app.includes("name: '方案1'") &&
+    app.includes('function ensureSchemes()') &&
+    app.includes('function activeScheme()') &&
+    app.includes('function syncSchemeFromConfig()') &&
+    app.includes('function applySchemeToConfig(s)') &&
+    app.includes('function switchScheme(id)') &&
+    app.includes('function renderSchemeList()') &&
+    app.includes('function startSchemeRename(') &&
+    app.includes('function duplicateScheme(s)') &&
+    app.includes('syncSchemeFromConfig();') &&
+    main.includes("(out.schemes || []).forEach((s) => {") &&
+    main.includes("(incoming.schemes || []).forEach((s) => {")],
+  ['v2.7.0-beta1: 网页快捷方式可选在窗口内打开',
+    html.includes('id="webOpenField"') && html.includes('id="itemWebInApp"') &&
+    app.includes("$('webOpenField').classList.toggle('hidden', t !== 'web')") &&
+    app.includes("if (type === 'web') item.inApp = $('itemWebInApp').checked === true;") &&
+    main.includes('function openInAppWindow(rawUrl)') &&
+    main.includes('if (u.protocol !== \'http:\' && u.protocol !== \'https:\')') &&
+    main.includes('if (item.inApp) return openInAppWindow(item.target);')],
 ];
 let bad = 0;
 checks.forEach((c) => {

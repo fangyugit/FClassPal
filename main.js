@@ -1270,9 +1270,50 @@ async function launchSeewoTool(item) {
   }
 }
 
+/* v2.7.0-beta1：网页快捷方式「在窗口内打开」。
+ * 复用一个普通带框 BrowserWindow，不往主桌面小部件里塞网页——主窗口是透明
+ * 无边框置底的工具窗，直接换内容会毁掉桌面形态。只放行 http/https，禁 file:。 */
+let webWindow = null;
+function openInAppWindow(rawUrl) {
+  let u;
+  try { u = new URL(String(rawUrl || '').trim()); } catch (e) {
+    return { success: false, error: '网址格式不对' };
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    return { success: false, error: '窗口内打开只支持 http / https 网址' };
+  }
+  if (!webWindow || webWindow.isDestroyed()) {
+    webWindow = new BrowserWindow({
+      width: 960,
+      height: 640,
+      minWidth: 480,
+      minHeight: 360,
+      title: 'FClassPal',
+      icon: fs.existsSync(path.join(__dirname, 'build', 'icon.ico'))
+        ? path.join(__dirname, 'build', 'icon.ico') : undefined,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    });
+    webWindow.on('closed', () => { webWindow = null; });
+    // 网页里点开新窗口仍留在同一个窗口内，不把用户甩去系统浏览器
+    webWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) webWindow.loadURL(url);
+      return { action: 'deny' };
+    });
+  }
+  webWindow.loadURL(u.href);
+  webWindow.show();
+  webWindow.focus();
+  return { success: true };
+}
+
 ipcMain.handle('open-target', async (event, item) => {
   try {
     if (item.type === 'web') {
+      if (item.inApp) return openInAppWindow(item.target);
       await shell.openExternal(item.target);
     } else if (item.type === 'seewo') {
       return await launchSeewoTool(item);
@@ -2286,6 +2327,10 @@ ipcMain.handle('export-config', async () => {
     ['x', 'y', 'width', 'height', 'themeMigratedToTransparent', 'autoLaunch'].forEach((k) => delete out[k]);
     const bag = {}; const misses = [];
     (out.groups || []).forEach((g) => walkPackIcons(g.items || [], 'pack', bag, misses));
+    /* v2.7.0-beta1：其余布局方案里也可能有自定义图标，一并打包 */
+    (out.schemes || []).forEach((s) => {
+      (s.groups || []).forEach((g) => walkPackIcons(g.items || [], 'pack', bag, misses));
+    });
     if (out.background && out.background.path) {
       if (fs.existsSync(out.background.path)) {
         const key = 'assets/background' + (path.extname(out.background.path) || '.jpg');
@@ -2341,6 +2386,9 @@ ipcMain.handle('import-config', async () => {
     zip.forEach((e) => { if (e.name !== 'manifest.json' && e.name !== 'config.json' && e.name !== '说明.txt') bag[e.name] = e.data; });
     const misses = [];
     (incoming.groups || []).forEach((g) => walkPackIcons(g.items || [], 'unpack', bag, misses));
+    (incoming.schemes || []).forEach((s) => {
+      (s.groups || []).forEach((g) => walkPackIcons(g.items || [], 'unpack', bag, misses));
+    });
     if (incoming.background && /^assets\//.test(incoming.background.path || '')) {
       const data = bag[incoming.background.path];
       if (data) {
@@ -3467,3 +3515,122 @@ ipcMain.handle('eject-drive-elevated', async (event, letter) => {
 });
 
 // （旧置顶配置通道已移除，由 set-keep-bottom 统一负责）
+
+/* ============================================================================
+ * v2.7.0-beta1：接管希沃管家原生桌面助手
+ *
+ * 希沃管家 1.6.7 的 app.asar 里自带官方定制开关：
+ *   HKLM\SOFTWARE\SeewoServiceCustom\hideAssistant (DWORD 1 = 不创建桌面助手窗)
+ * 它直接决定 desktopAssistant 窗口是否被创建，不改 asar / 不碰 Verify.json，
+ * 与希沃的文件校验和守护进程不冲突，管家升级后依然有效。
+ *
+ * 写入需要管理员权限：开关点击时通过 Start-Process -Verb RunAs 弹一次 UAC，
+ * 两个注册表视图（Registry64 / Registry32）都写，避免 32 位管家进程读不到；
+ * 写完重启 SeewoServiceAssistant 让 CUSTOM_CONFIG 重新加载。
+ * ==========================================================================*/
+const TAKEOVER_REG = 'SOFTWARE\\SeewoServiceCustom';
+
+function readTakeoverStatus() {
+  if (process.platform !== 'win32') {
+    return { supported: false, enabled: false, detail: '仅 Windows 支持' };
+  }
+  const parts = [];
+  let enabled = false;
+  [64, 32].forEach((bits) => {
+    try {
+      const out = execFileSync('reg.exe',
+        ['query', 'HKLM\\' + TAKEOVER_REG, '/v', 'hideAssistant', '/reg:' + bits],
+        { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+      const m = /hideAssistant\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(out);
+      const n = m ? parseInt(m[1], 16) : 0;
+      if (n) enabled = true;
+      parts.push('reg' + bits + '=' + n);
+    } catch (e) { parts.push('reg' + bits + '=未设置'); }
+  });
+  return { supported: true, enabled, detail: parts.join(' / ') };
+}
+
+ipcMain.handle('takeover-status', () => readTakeoverStatus());
+
+ipcMain.handle('takeover-set', async (_event, want) => {
+  const on = !!want;
+  if (process.platform !== 'win32') {
+    return { success: false, error: '仅 Windows 支持接管希沃管家助手' };
+  }
+  const stamp = Date.now();
+  const tmpDir = app.getPath('temp');
+  const psFile = path.join(tmpDir, 'fclasspal-takeover-' + stamp + '.ps1');
+  const outFile = path.join(tmpDir, 'fclasspal-takeover-' + stamp + '.out');
+  const script = [
+    "$ErrorActionPreference = 'Continue'",
+    '$val = ' + (on ? '1' : '0'),
+    '$log = @()',
+    "foreach ($view in @('Registry64','Registry32')) {",
+    '  try {',
+    '    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::$view)',
+    "    $key = $base.CreateSubKey('SOFTWARE\\SeewoServiceCustom')",
+    "    $key.SetValue('hideAssistant', $val, [Microsoft.Win32.RegistryValueKind]::DWord)",
+    '    $key.Close(); $base.Close()',
+    "    $log += ($view + '=OK')",
+    '  } catch { $log += ($view + "=EX " + $_.Exception.Message) }',
+    '}',
+    'try {',
+    "  Get-Process -Name SeewoServiceAssistant -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Stop",
+    "  $log += 'STOP=OK'",
+    '} catch { $log += ("STOP=EX " + $_.Exception.Message) }',
+    'Start-Sleep -Milliseconds 1200',
+    'try {',
+    "  $p = Get-Process -Name SeewoServiceAssistant -ErrorAction SilentlyContinue",
+    '  if (-not $p) {',
+    "    $launcher = 'C:\\Program Files (x86)\\Seewo\\SeewoService\\SeewoHugoLauncher\\SeewoHugoLauncher.exe'",
+    '    try {',
+    "      $r = Get-ItemProperty 'HKLM:\\SOFTWARE\\WOW6432Node\\SeewoGuard\\SeewoService' -Name launcher -ErrorAction Stop",
+    '      if ($r.launcher -and (Test-Path $r.launcher)) { $launcher = $r.launcher }',
+    '    } catch {}',
+    '    if (Test-Path $launcher) {',
+    "      Start-Process -FilePath $launcher -ArgumentList '/bootPolicy=boot' -WindowStyle Hidden",
+    "      $log += 'RESTART=LAUNCHER'",
+    '    } else { $log += "RESTART=NO_LAUNCHER" }',
+    '  } else { $log += "RESTART=GUARD" }',
+    '} catch { $log += ("RESTART=EX " + $_.Exception.Message) }',
+    "Set-Content -LiteralPath '" + outFile + "' -Value ($log -join ' | ') -Encoding UTF8"
+  ].join('\n');
+  try { fs.writeFileSync(psFile, '\ufeff' + script, 'utf8'); }
+  catch (e) { return { success: false, error: '无法写入提权脚本：' + e.message }; }
+
+  const launch = "Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \"" +
+    psFile + "\"' -Verb RunAs -WindowStyle Hidden -Wait";
+  let r = { err: null, stdout: '', stderr: '' };
+  try {
+    r = await new Promise((resolve) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', launch],
+        { windowsHide: true, timeout: 120000 },
+        (err, stdout, stderr) => resolve({
+          err, stdout: String(stdout || ''), stderr: String(stderr || '')
+        }));
+    });
+  } finally {
+    try { fs.unlinkSync(psFile); } catch (e) { /* 忽略 */ }
+  }
+  let outText = '';
+  try { if (fs.existsSync(outFile)) outText = fs.readFileSync(outFile, 'utf8').replace(/^\ufeff/, ''); } catch (e) { /* 忽略 */ }
+  try { fs.unlinkSync(outFile); } catch (e) { /* 忽略 */ }
+
+  const errText = ((r.stderr || '') + ' ' + (r.stdout || '')).trim();
+  if (/canceled by the user|用户已取消|操作已被用户取消|The operation was canceled/i.test(errText) || !outText) {
+    return {
+      success: false,
+      error: '已取消管理员授权，或提权失败（需要管理员权限写 HKLM 注册表）',
+      detail: errText.slice(0, 200)
+    };
+  }
+  const state = readTakeoverStatus();
+  if (state.enabled !== on) {
+    return {
+      success: false,
+      error: '注册表未按预期写入，请检查希沃管家的保护程序',
+      detail: outText.slice(0, 300)
+    };
+  }
+  return { success: true, enabled: on, detail: outText.slice(0, 300) };
+});

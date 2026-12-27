@@ -4736,3 +4736,20 @@ a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ====== v2.7.0-beta1：布局方案 / 隐藏分组 / CI 联动占位 ====== */
+#schemeSelect { max-width: 118px; }
+.ci-soon { font-size: 0.78rem; color: var(--text-soft); }
+#schemeModal .modal-card.small { width: 340px; }
+#groupModal .modal-card.small { width: 360px; }
+.scheme-row.is-active .group-row-name { color: var(--accent); font-weight: var(--app-fw, 600); }
+.scheme-row.is-active .group-row-name::after {
+  content: '（当前）';
+  font-size: 0.72rem;
+  font-weight: var(--app-fw, 400);
+  opacity: 0.7;
+}
+.group-row.is-hidden .group-row-name {
+  opacity: 0.45;
+  text-decoration: line-through;
+}

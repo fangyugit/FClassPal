@@ -174,8 +174,9 @@ const API = window.widgetAPI || (function () {
       return true;
     },
     async openTarget(it) {
-      if (it.type === 'web') window.open(it.target, '_blank');
-      else alert('预览模式：将打开 ' + it.target);
+      if (it.type === 'web') {
+        window.open(it.target, it.inApp ? '_self' : '_blank');
+      } else alert('预览模式：将打开 ' + it.target);
       return { success: true };
     },
     selectFile: () => Promise.resolve('C:\\Demo\\示例文件.txt'),
@@ -187,8 +188,11 @@ const API = window.widgetAPI || (function () {
     getEnv: () => Promise.resolve({ transparent: true, platform: 'browser', release: '0' }),
     // 关于界面：预览模式没有主进程，版本号给个占位；链接用新窗口模拟
     /* 预览模式的版本号：与 package.json 保持一致（_check.js 有同源断言，别让它漂） */
-    getAppVersion: () => Promise.resolve('2.6.9-fix2'),
+    getAppVersion: () => Promise.resolve('2.7.0-beta1'),
     openExternal: (url) => { window.open(url, '_blank'); return Promise.resolve(true); },
+    /* v2.7.0-beta1：预览模式没有主进程，接管开关只回显不支持 */
+    takeoverStatus: () => Promise.resolve({ supported: false, enabled: false, detail: '预览模式' }),
+    setTakeoverSeewo: () => Promise.resolve({ success: false, error: '预览模式没有管理员提权能力' }),
     // 预览模式取不到真实壁纸：返回 null，让 #envLayer 用内置渐变基底，
     // MD3 则退回 CSS 里的 baseline 配色
     getWallpaper: () => Promise.resolve(null),
@@ -622,6 +626,57 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
 }
 
+/* ==================== 布局方案（v2.7.0-beta1）====================
+ * 老配置只有一份 groups + layout，本次迁移为「方案1」：
+ *   config.schemes = [{ id, name, groups, layout, width, height }, ...]
+ *   config.activeScheme = 'scheme-1'
+ * 顶层 config.groups / config.layout 继续作为「当前活跃方案的镜像」，
+ * 这样原有几十处读写无需改动；每次 persist 前把镜像写回活跃方案，
+ * 切换方案时用另一套 groups / layout 覆盖镜像并重新渲染。
+ */
+function ensureSchemes() {
+  if (!Array.isArray(config.schemes) || !config.schemes.length) {
+    config.schemes = [{
+      id: 'scheme-1',
+      name: '方案1',
+      groups: config.groups || [],
+      layout: config.layout || { mode: 'grid', items: {}, gridSizes: {} },
+      width: config.width,
+      height: config.height
+    }];
+    config.activeScheme = 'scheme-1';
+  }
+  if (!config.schemes.some((s) => s.id === config.activeScheme)) {
+    config.activeScheme = config.schemes[0].id;
+  }
+  return config.schemes;
+}
+function activeScheme() {
+  ensureSchemes();
+  return config.schemes.find((s) => s.id === config.activeScheme) || config.schemes[0];
+}
+function syncSchemeFromConfig() {
+  const s = activeScheme();
+  s.groups = config.groups;
+  s.layout = config.layout;
+  s.width = config.width;
+  s.height = config.height;
+}
+function applySchemeToConfig(s) {
+  config.activeScheme = s.id;
+  config.groups = s.groups || [];
+  config.layout = s.layout || { mode: 'grid', items: {}, gridSizes: {} };
+  if (s.width && s.height) {
+    bounds.width = s.width;
+    bounds.height = s.height;
+    config.width = s.width;
+    config.height = s.height;
+    API.setBounds(bounds);
+  }
+  ensureLayoutConfig();
+  ensureIds();
+}
+
 /* ---------- 持久化 ---------- */
 let persistTimer;
 function persist() {
@@ -631,6 +686,7 @@ function persist() {
   config.height = Math.round(bounds.height);
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
+    syncSchemeFromConfig();
     API.saveConfig(config);
     pushWearState();   // v2.6.4：手表轮询 /fcp/state 拿到的就是这一份
   }, 150);
@@ -959,6 +1015,7 @@ function render() {
   if (freeMode) ensureFreeLayouts();   // 没坐标的新图标先补一份默认位置
   groupsEl.innerHTML = '';
   config.groups.forEach((g, gi) => {
+    if (g.hidden) return;   // v2.7.0-beta1：隐藏分组不渲染，数据保留在管理分组里
     const groupEl = document.createElement('div');
     groupEl.className = 'group';
     const title = document.createElement('div');
@@ -3662,6 +3719,8 @@ function syncSettingsControls() {
       b.setAttribute('aria-pressed', String(b.dataset.color || '').toUpperCase() === want ? 'true' : 'false');
     });
   }
+  // v2.7.0-beta1：布局方案下拉与当前活跃方案同步
+  if (typeof syncSchemeSelect === 'function') syncSchemeSelect();
 }
 $('btnSettingsClose').addEventListener('click', () => $('settingsPanel').classList.add('hidden'));
 
@@ -5481,6 +5540,7 @@ function openItemModal(groupIndex, itemIndex) {
     // 已有自定义图片图标（含已提取的 exe 图标）→ 视为用户选定，别被自动提取冲掉
     iconUserPicked = !!it.iconPath;
     $('itemGroup').value = groupIndex;
+    $('itemWebInApp').checked = it.inApp === true;
     $('btnItemDelete').classList.remove('hidden');
   } else {
     $('itemModalTitle').textContent = '添加快捷方式';
@@ -5490,6 +5550,7 @@ function openItemModal(groupIndex, itemIndex) {
     setIconState('app', '', '');
     iconUserPicked = false;   // 新建项允许自动提取
     $('itemGroup').value = groupIndex;
+    $('itemWebInApp').checked = false;
     $('btnItemDelete').classList.add('hidden');
   }
   syncItemLayoutField(itemIndex !== null ? config.groups[groupIndex].items[itemIndex] : null);
@@ -5539,9 +5600,10 @@ function syncTargetUI() {
     tip.textContent = isSeewo ? '目标由所选工具自动填写；希沃管家没装的机器上可手动改成工具 exe 路径'
       : (t === 'folder'
         ? '点"选择"打开目录对话框（支持新建文件夹）'
-        : (t === 'web' ? '填完整网址，会自动用浏览器打开' : '选择 exe 后会自动提取它的图标'));
+        : (t === 'web' ? '填完整网址；不勾「在窗口内打开」时用系统浏览器打开' : '选择 exe 后会自动提取它的图标'));
   }
   $('seewoField').classList.toggle('hidden', !isSeewo);
+  $('webOpenField').classList.toggle('hidden', t !== 'web');
   syncTargetButtons();
   if (isSeewo) syncSeewoSelection();
 }
@@ -5638,6 +5700,7 @@ $('btnItemSave').addEventListener('click', () => {
   const item = { id: (oldItem && oldItem.id) || ('it-' + Date.now()), name, type, target, icon: iconState.preset };
   if (iconState.char) item.iconChar = iconState.char;
   if (iconState.path) item.iconPath = iconState.path;
+  if (type === 'web') item.inApp = $('itemWebInApp').checked === true;
 
   /* 自由布局模式下编辑过宽/高/显示选项 → 写回布局表（新建/网格模式不写） */
   if (!childEdit && layoutMode() === 'free' && oldItem && !isFolder(oldItem)) {
@@ -5731,7 +5794,7 @@ function renderGroupList() {
   list.innerHTML = '';
   config.groups.forEach((g, idx) => {
     const li = document.createElement('li');
-    li.className = 'group-row';
+    li.className = 'group-row' + (g.hidden ? ' is-hidden' : '');
 
     const main = document.createElement('div');
     main.className = 'group-row-main';
@@ -5769,6 +5832,13 @@ function renderGroupList() {
     ops.appendChild(mkBtn('mini-btn', '', '#i-down', () => moveGroup(idx, 1),
       idx === config.groups.length - 1));
     ops.appendChild(mkBtn('mini-btn mini-text', '改名', null, () => startGroupRename(li, main, g, nameEl)));
+    /* v2.7.0-beta1：隐藏分组 —— 数据不删，主界面不显示，管理分组里可随时恢复 */
+    ops.appendChild(mkBtn('mini-btn mini-text', g.hidden ? '显示' : '隐藏', null, () => {
+      g.hidden = !g.hidden;
+      persist();
+      renderGroupList();
+      render();
+    }));
     ops.appendChild(mkBtn('del-group', '', '#i-trash', () => {
       if (confirm(`确定删除分组「${g.name}」及其下所有快捷方式？`)) {
         config.groups.splice(idx, 1);
@@ -5833,6 +5903,217 @@ $('btnAddGroup').addEventListener('click', () => {
   renderGroupList();
   render();
 });
+
+/* ==================== 布局方案管理（v2.7.0-beta1） ====================
+ * 下拉直接切换；管理弹窗做新增 / 改名 / 复制 / 删除。
+ * 新增以当前方案为模板复制一份，避免空方案让人不知道干嘛。 */
+const schemeModal = $('schemeModal');
+function syncSchemeSelect() {
+  const sel = $('schemeSelect');
+  if (!sel || !config) return;
+  ensureSchemes();
+  sel.innerHTML = '';
+  config.schemes.forEach((s) => {
+    const o = document.createElement('option');
+    o.value = s.id;
+    o.textContent = s.name;
+    sel.appendChild(o);
+  });
+  sel.value = config.activeScheme;
+}
+function switchScheme(id) {
+  const s = config.schemes.find((x) => x.id === id);
+  if (!s || s.id === config.activeScheme) return;
+  syncSchemeFromConfig();
+  applySchemeToConfig(s);
+  persist();
+  syncSettingsControls();
+  render();
+  toast('已切换到「' + s.name + '」');
+}
+$('schemeSelect').addEventListener('change', () => switchScheme($('schemeSelect').value));
+$('btnSchemeManage').addEventListener('click', () => {
+  renderSchemeList();
+  schemeModal.classList.remove('hidden');
+});
+$('btnSchemeClose').addEventListener('click', () => schemeModal.classList.add('hidden'));
+
+function renderSchemeList() {
+  const list = $('schemeList');
+  list.innerHTML = '';
+  ensureSchemes();
+  config.schemes.forEach((s, idx) => {
+    const li = document.createElement('li');
+    li.className = 'group-row scheme-row' + (s.id === config.activeScheme ? ' is-active' : '');
+    const main = document.createElement('div');
+    main.className = 'group-row-main';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'group-row-name';
+    nameEl.textContent = s.name + '（' + (s.groups || []).length + ' 组）';
+    main.appendChild(nameEl);
+
+    const ops = document.createElement('div');
+    ops.className = 'group-row-ops';
+    const mk = (cls, label, icon, fn, disabled) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = cls;
+      if (icon) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', 'ic');
+        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        use.setAttribute('href', icon);
+        svg.appendChild(use);
+        b.appendChild(svg);
+      }
+      if (label) b.appendChild(document.createTextNode(label));
+      if (disabled) b.disabled = true;
+      b.addEventListener('click', fn);
+      return b;
+    };
+    ops.appendChild(mk('mini-btn mini-text', s.id === config.activeScheme ? '当前' : '切换',
+      null, () => { switchScheme(s.id); renderSchemeList(); }, s.id === config.activeScheme));
+    ops.appendChild(mk('mini-btn mini-text', '改名', null, () => startSchemeRename(li, main, s, nameEl)));
+    ops.appendChild(mk('mini-btn mini-text', '复制', null, () => duplicateScheme(s)));
+    ops.appendChild(mk('del-group', '', '#i-trash', () => {
+      if (config.schemes.length <= 1) { toast('至少保留一个方案'); return; }
+      if (!confirm('确定删除方案「' + s.name + '」及其全部快捷方式？')) return;
+      config.schemes.splice(idx, 1);
+      if (config.activeScheme === s.id) applySchemeToConfig(config.schemes[0]);
+      persist();
+      syncSettingsControls();
+      renderSchemeList();
+      render();
+      toast('已删除方案');
+    }, config.schemes.length <= 1));
+    li.appendChild(main);
+    li.appendChild(ops);
+    list.appendChild(li);
+  });
+}
+function startSchemeRename(li, main, s, nameEl) {
+  if (li.querySelector('.group-rename-input')) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'group-rename-input';
+  input.value = s.name;
+  main.replaceChild(input, nameEl);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    const v = input.value.trim();
+    if (save && v && v !== s.name) {
+      s.name = v;
+      persist();
+      syncSchemeSelect();
+      toast('已重命名为「' + v + '」');
+    }
+    renderSchemeList();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    e.stopPropagation();
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+function nextSchemeName(base) {
+  const names = config.schemes.map((s) => s.name);
+  const n = base || ('方案' + (config.schemes.length + 1));
+  if (names.indexOf(n) < 0) return n;
+  let i = 2;
+  while (names.indexOf(n + ' ' + i) >= 0) i++;
+  return n + ' ' + i;
+}
+function duplicateScheme(s) {
+  syncSchemeFromConfig();
+  const copy = {
+    id: 'scheme-' + Date.now(),
+    name: nextSchemeName(s.name + ' 副本'),
+    groups: JSON.parse(JSON.stringify(s.groups || [])),
+    layout: JSON.parse(JSON.stringify(s.layout || { mode: 'grid', items: {}, gridSizes: {} })),
+    width: s.width,
+    height: s.height
+  };
+  config.schemes.push(copy);
+  applySchemeToConfig(copy);
+  persist();
+  syncSettingsControls();
+  renderSchemeList();
+  render();
+  toast('已复制为「' + copy.name + '」');
+}
+$('btnAddScheme').addEventListener('click', () => {
+  syncSchemeFromConfig();
+  const cur = activeScheme();
+  const name = $('newSchemeName').value.trim() || ('方案' + (config.schemes.length + 1));
+  const s = {
+    id: 'scheme-' + Date.now(),
+    name: nextSchemeName(name),
+    groups: JSON.parse(JSON.stringify(cur.groups || [])),
+    layout: JSON.parse(JSON.stringify(cur.layout || { mode: 'grid', items: {}, gridSizes: {} })),
+    width: cur.width,
+    height: cur.height
+  };
+  config.schemes.push(s);
+  applySchemeToConfig(s);
+  $('newSchemeName').value = '';
+  persist();
+  syncSettingsControls();
+  renderSchemeList();
+  render();
+  toast('已新增「' + s.name + '」（复制自当前方案）');
+});
+
+/* ==================== 接管希沃管家助手（v2.7.0-beta1） ==================== */
+const takeoverRow = $('rowTakeoverSeewo');
+const takeoverInput = $('setTakeoverSeewo');
+const takeoverHint = $('takeoverHint');
+async function syncTakeoverStatus() {
+  if (typeof API.takeoverStatus !== 'function') {
+    takeoverRow.classList.add('hidden');
+    return;
+  }
+  try {
+    const st = await API.takeoverStatus();
+    if (!st || !st.supported) {
+      takeoverRow.classList.add('hidden');
+      takeoverHint.classList.add('hidden');
+      return;
+    }
+    takeoverRow.classList.remove('hidden');
+    takeoverInput.checked = !!st.enabled;
+    takeoverHint.classList.remove('hidden');
+    takeoverHint.textContent = st.enabled
+      ? '已由 FClassPal 接管，希沃管家原生桌面助手已隐藏；关闭时会再弹一次 UAC 恢复'
+      : '开启后隐藏希沃管家原生桌面助手，由 FClassPal 替代；点击时弹一次 UAC 授权';
+  } catch (e) { takeoverRow.classList.add('hidden'); }
+}
+let takeoverBusy = false;
+takeoverInput.addEventListener('change', async () => {
+  if (takeoverBusy) { takeoverInput.checked = !takeoverInput.checked; return; }
+  takeoverBusy = true;
+  const want = takeoverInput.checked;
+  try {
+    const r = await API.setTakeoverSeewo(want);
+    if (!r || !r.success) {
+      takeoverInput.checked = !want;
+      toast((r && r.error) || '接管失败');
+      return;
+    }
+    await syncTakeoverStatus();
+    toast(want ? '已接管，希沃管家原生桌面助手已隐藏' : '已恢复希沃管家桌面助手');
+  } catch (e) {
+    takeoverInput.checked = !want;
+    toast('接管失败：' + e.message);
+  } finally {
+    takeoverBusy = false;
+  }
+});
+$('rowCiLink').addEventListener('click', () => toast('CI 联动敬请期待'));
 
 /* ============================================================================
  * WearOS 局域网配对（v2.6.4）
@@ -6571,6 +6852,8 @@ if (typeof API.onTrayAction === 'function') {
   config = await API.getConfig();
   ensureLayoutConfig();   // v2.6.0：layout 字段兜底（老配置没有它）
   ensureIds();            // v2.6.4：给老数据补稳定 id（WearOS 手表按 id 操作）
+  ensureSchemes();        // v2.7.0-beta1：老配置迁移成「方案1」
+  syncSchemeFromConfig();
   bounds = {
     x: config.x ?? 100, y: config.y ?? 100,
     width: config.width ?? 480, height: config.height ?? 420
@@ -6698,4 +6981,6 @@ if (typeof API.onTrayAction === 'function') {
   setTimeout(() => { runCheckUpdate(true); }, 4000);
   /* v2.6.4：把手表的快照先推一次，手表一联上就能看到分组（不必等用户改配置） */
   pushWearState();
+  /* v2.7.0-beta1：读取希沃管家助手接管状态（HKLM 注册表，不写 config） */
+  syncTakeoverStatus();
 })();

@@ -27,7 +27,7 @@
 
   var MOBILE_KEY = 'fclasspal-mobile-config';
   var FALLBACK_ACCENT = '#6750A4';   // 与桌面版 DEFAULT_CONFIG.accentColor 一致
-  var APP_VERSION = '2.6.9-fix2';
+  var APP_VERSION = '2.7.0-beta1';
 
   /* ---------------------------------------------------------------- 原生插件 */
   function plugin() {
@@ -819,6 +819,9 @@
     setDragging: function () { },
     setKeepBottom: function () { },
     setAutoLaunch: function () { return Promise.resolve({ success: false, error: '安卓版不支持开机自启' }); },
+    /* v2.7.0-beta1：接管希沃管家助手是 Windows 注册表能力，安卓端不支持 */
+    takeoverStatus: function () { return Promise.resolve({ supported: false, enabled: false, detail: '安卓版不支持' }); },
+    setTakeoverSeewo: function () { return Promise.resolve({ success: false, error: '安卓版不支持' }); },
     setLocked: function () { return Promise.resolve({ success: true }); },
     hideWindow: function () { soft('minimize', {}, null); },
     close: function () { soft('exitApp', {}, null); },

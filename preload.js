@@ -144,5 +144,8 @@ contextBridge.exposeInMainWorld('widgetAPI', {
 
   // 关于界面：应用版本号 + 打开 GitHub 仓库（主进程有域名白名单）
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
-  openExternal: (url) => ipcRenderer.invoke('open-external', url)
+  openExternal: (url) => ipcRenderer.invoke('open-external', url),
+  /* v2.7.0-beta1：接管希沃管家原生桌面助手（UAC 提权写 HKLM 定制开关） */
+  takeoverStatus: () => ipcRenderer.invoke('takeover-status'),
+  setTakeoverSeewo: (on) => ipcRenderer.invoke('takeover-set', !!on)
 });
