@@ -175,7 +175,8 @@ const API = window.widgetAPI || (function () {
     },
     async openTarget(it) {
       if (it.type === 'web') {
-        window.open(it.target, it.inApp ? '_self' : '_blank');
+        if (webOpenMode(it) === 'widget') { openInlineWebView(it.target); return { success: true }; }
+        window.open(it.target, '_blank');
       } else alert('预览模式：将打开 ' + it.target);
       return { success: true };
     },
@@ -188,11 +189,13 @@ const API = window.widgetAPI || (function () {
     getEnv: () => Promise.resolve({ transparent: true, platform: 'browser', release: '0' }),
     // 关于界面：预览模式没有主进程，版本号给个占位；链接用新窗口模拟
     /* 预览模式的版本号：与 package.json 保持一致（_check.js 有同源断言，别让它漂） */
-    getAppVersion: () => Promise.resolve('2.7.0-beta1'),
+    getAppVersion: () => Promise.resolve('2.7.0-beta2'),
     openExternal: (url) => { window.open(url, '_blank'); return Promise.resolve(true); },
     /* v2.7.0-beta1：预览模式没有主进程，接管开关只回显不支持 */
     takeoverStatus: () => Promise.resolve({ supported: false, enabled: false, detail: '预览模式' }),
     setTakeoverSeewo: () => Promise.resolve({ success: false, error: '预览模式没有管理员提权能力' }),
+    onWebViewOpen: () => () => {},
+    setWebViewOverlayActive: () => {},
     // 预览模式取不到真实壁纸：返回 null，让 #envLayer 用内置渐变基底，
     // MD3 则退回 CSS 里的 baseline 配色
     getWallpaper: () => Promise.resolve(null),
@@ -231,6 +234,14 @@ const API = window.widgetAPI || (function () {
     importConfig: () => { alert('预览模式：导入配置包 .fcpc'); return Promise.resolve({ success: false }); },
     exportTheme: () => { alert('预览模式：导出主题方案 .fcps'); return Promise.resolve({ success: false }); },
     importTheme: () => { alert('预览模式：导入主题方案 .fcps'); return Promise.resolve({ success: false }); },
+    /* v2.7.0-beta2：方案库在预览模式不可用（没有磁盘 / 主进程） */
+    packList: () => Promise.resolve({ success: true, supported: false, items: [] }),
+    packSave: () => Promise.resolve({ success: false, error: '预览模式不支持保存方案文件' }),
+    packApply: () => Promise.resolve({ success: false, error: '预览模式不支持应用方案文件' }),
+    packRename: () => Promise.resolve({ success: false, error: '预览模式不支持重命名方案文件' }),
+    packDelete: () => Promise.resolve({ success: false, error: '预览模式不支持删除方案文件' }),
+    packImport: () => Promise.resolve({ success: false, error: '预览模式不支持导入方案文件' }),
+    packExport: () => Promise.resolve({ success: false, error: '预览模式不支持导出方案文件' }),
     /* 主题包（v2.5.0）：预览模式没有主进程、也没有磁盘，只能给内置五套 + 空库存，
      * 让主题管理弹窗仍然能正常渲染（不能装/删，按钮会被禁掉）。 */
     themesList: () => Promise.resolve({ success: true, data: {
@@ -626,24 +637,34 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
 }
 
-/* ==================== 布局方案（v2.7.0-beta1）====================
+/* ==================== 布局方案（v2.7.0-beta1 / beta2）====================
  * 老配置只有一份 groups + layout，本次迁移为「方案1」：
  *   config.schemes = [{ id, name, groups, layout, width, height }, ...]
  *   config.activeScheme = 'scheme-1'
- * 顶层 config.groups / config.layout 继续作为「当前活跃方案的镜像」，
- * 这样原有几十处读写无需改动；每次 persist 前把镜像写回活跃方案，
- * 切换方案时用另一套 groups / layout 覆盖镜像并重新渲染。
+ * 注（beta2）：方案严格只管布局 —— 分组、快捷方式、布局坐标、窗口尺寸，
+ *   绝不保存任何功能配置（主题/透明度/自启/更新/调试等全在 config 顶层）。
+ *   顶层 config.groups / config.layout 继续作为「当前活跃方案的镜像」，
+ *   这样原有几十处读写无需改动；每次 persist 前把镜像写回活跃方案，
+ *   切换方案时用另一套 groups / layout 覆盖镜像并重新渲染。
  */
+function defaultLayoutScheme(name, id) {
+  return {
+    id: id || ('scheme-' + Date.now()),
+    name: name || '方案1',
+    groups: [{ id: 'group-1', name: '希沃应用', items: [] }],
+    layout: { mode: 'grid', items: {}, gridSizes: {} },
+    width: 480,
+    height: 420
+  };
+}
 function ensureSchemes() {
   if (!Array.isArray(config.schemes) || !config.schemes.length) {
-    config.schemes = [{
-      id: 'scheme-1',
-      name: '方案1',
-      groups: config.groups || [],
-      layout: config.layout || { mode: 'grid', items: {}, gridSizes: {} },
-      width: config.width,
-      height: config.height
-    }];
+    const first = defaultLayoutScheme('方案1', 'scheme-1');
+    first.groups = config.groups || first.groups;
+    first.layout = config.layout || first.layout;
+    first.width = config.width;
+    first.height = config.height;
+    config.schemes = [first];
     config.activeScheme = 'scheme-1';
   }
   if (!config.schemes.some((s) => s.id === config.activeScheme)) {
@@ -664,8 +685,8 @@ function syncSchemeFromConfig() {
 }
 function applySchemeToConfig(s) {
   config.activeScheme = s.id;
-  config.groups = s.groups || [];
-  config.layout = s.layout || { mode: 'grid', items: {}, gridSizes: {} };
+  config.groups = JSON.parse(JSON.stringify(s.groups || []));
+  config.layout = JSON.parse(JSON.stringify(s.layout || { mode: 'grid', items: {}, gridSizes: {} }));
   if (s.width && s.height) {
     bounds.width = s.width;
     bounds.height = s.height;
@@ -1769,6 +1790,7 @@ function openChildModal(gi, ii, ci) {
   $('itemTarget').value = it.target || '';
   setIconState(it.icon, it.iconChar, it.iconPath);
   iconUserPicked = !!it.iconPath;
+  $('itemWebOpen').value = webOpenMode(it);
   syncTargetUI();
   $('btnItemDelete').classList.remove('hidden');
 }
@@ -3904,6 +3926,11 @@ if ($('btnUpdateGo')) {
     try {
       const opts = { channel: updateChannel() };
       if (config.updateApi) opts.apiBase = config.updateApi;
+      /* v2.7.0-beta2：直接下载弹窗里展示的那个 release 资产，避免二次拉列表选错包 */
+      if (updateInfo.asset && updateInfo.asset.browser_download_url) {
+        opts.assetUrl = updateInfo.asset.browser_download_url;
+        opts.digest = updateInfo.asset.digest || '';
+      }
       const r = await API.downloadUpdate(opts);
       if (token !== updateProgressToken) return;
       if (!r || !r.success) throw new Error((r && r.error) || '下载失败');
@@ -3926,6 +3953,14 @@ if ($('btnUpdateGo')) {
 if ($('btnUpdateFallback')) {
   $('btnUpdateFallback').addEventListener('click', () => {
     if (typeof API.openUpdateDownload === 'function') API.openUpdateDownload();
+  });
+}
+/* v2.7.0-beta2：更新弹窗保留「去 GitHub」出口，随时可跳发布页手动下载 */
+if ($('btnUpdateGithub')) {
+  $('btnUpdateGithub').addEventListener('click', () => {
+    const url = (updateInfo && (updateInfo.url || (updateInfo.latestTag
+      ? GITHUB_URL + '/releases/tag/' + updateInfo.latestTag : ''))) || (GITHUB_URL + '/releases');
+    API.openExternal(url);
   });
 }
 if (typeof API.onUpdateProgress === 'function') {
@@ -4016,6 +4051,8 @@ function syncDebugControls() {
   }
   const api = $('setUpdateApi');
   if (api && document.activeElement !== api) api.value = config.updateApi || '';
+  const dir = $('setUpdateDir');
+  if (dir && document.activeElement !== dir) dir.value = config.updateDir || '';
   const daily = $('setDailyTheme');
   if (daily) daily.checked = !!config.dailyTheme;
 }
@@ -4037,6 +4074,21 @@ if ($('btnSaveUpdateApi')) {
     config.updateApi = v;
     persist();
     toast(v ? '更新服务器改为 ' + v : '更新服务器已恢复默认（GitHub）');
+  });
+}
+/* v2.7.0-beta2：调试模式可改更新包下载位置 */
+if ($('btnPickUpdateDir')) {
+  $('btnPickUpdateDir').addEventListener('click', async () => {
+    const d = await API.selectFolder();
+    if (d) { $('setUpdateDir').value = d; toast('已选下载位置：' + d + '（点「保存位置」生效）'); }
+  });
+}
+if ($('btnSaveUpdateDir')) {
+  $('btnSaveUpdateDir').addEventListener('click', () => {
+    const v = ($('setUpdateDir').value || '').trim();
+    config.updateDir = v;
+    persist();
+    toast(v ? '更新包下载位置改为 ' + v : '已恢复默认下载位置（系统临时目录）');
   });
 }
 if ($('btnDebugExit')) {
@@ -4070,7 +4122,8 @@ if ($('btnDebugConsole')) {
       ['毛玻璃', wallInfo ? '壁纸基底' : '内置渐变'],
       ['实时底材', config.realtime ? '开启' : '关闭'],
       ['调试', 'debugMode=' + !!config.debugMode + ' sim=' + (config.simPlatform || 'auto')],
-      ['更新源', config.updateApi || 'GitHub 默认']
+      ['更新源', config.updateApi || 'GitHub 默认'],
+      ['下载位置', config.updateDir || '系统临时目录/FClassPal-updates']
     ];
     grid.innerHTML = rows.map((r) =>
       '<div class="debug-k">' + r[0] + '</div><div class="debug-v">' + String(r[1]) + '</div>').join('');
@@ -5257,6 +5310,7 @@ if ($('channelSeg')) {
       const ch = b.dataset.ch === 'pre' ? 'pre' : 'stable';
       if (updateChannel() === ch) return;
       config.updateChannel = ch;
+      config.updateChannelSet = true;
       persist();
       syncChannelSeg();
       toast(ch === 'pre'
@@ -5540,7 +5594,7 @@ function openItemModal(groupIndex, itemIndex) {
     // 已有自定义图片图标（含已提取的 exe 图标）→ 视为用户选定，别被自动提取冲掉
     iconUserPicked = !!it.iconPath;
     $('itemGroup').value = groupIndex;
-    $('itemWebInApp').checked = it.inApp === true;
+    $('itemWebOpen').value = webOpenMode(it);
     $('btnItemDelete').classList.remove('hidden');
   } else {
     $('itemModalTitle').textContent = '添加快捷方式';
@@ -5550,7 +5604,7 @@ function openItemModal(groupIndex, itemIndex) {
     setIconState('app', '', '');
     iconUserPicked = false;   // 新建项允许自动提取
     $('itemGroup').value = groupIndex;
-    $('itemWebInApp').checked = false;
+    $('itemWebOpen').value = 'system';
     $('btnItemDelete').classList.add('hidden');
   }
   syncItemLayoutField(itemIndex !== null ? config.groups[groupIndex].items[itemIndex] : null);
@@ -5600,7 +5654,7 @@ function syncTargetUI() {
     tip.textContent = isSeewo ? '目标由所选工具自动填写；希沃管家没装的机器上可手动改成工具 exe 路径'
       : (t === 'folder'
         ? '点"选择"打开目录对话框（支持新建文件夹）'
-        : (t === 'web' ? '填完整网址；不勾「在窗口内打开」时用系统浏览器打开' : '选择 exe 后会自动提取它的图标'));
+        : (t === 'web' ? '填完整网址；打开方式可选系统浏览器 / 独立窗口 / 组件窗口内' : '选择 exe 后会自动提取它的图标'));
   }
   $('seewoField').classList.toggle('hidden', !isSeewo);
   $('webOpenField').classList.toggle('hidden', t !== 'web');
@@ -5700,7 +5754,11 @@ $('btnItemSave').addEventListener('click', () => {
   const item = { id: (oldItem && oldItem.id) || ('it-' + Date.now()), name, type, target, icon: iconState.preset };
   if (iconState.char) item.iconChar = iconState.char;
   if (iconState.path) item.iconPath = iconState.path;
-  if (type === 'web') item.inApp = $('itemWebInApp').checked === true;
+  /* v2.7.0-beta2：网页三选项；inApp 布尔保留一份给 beta1 兼容 */
+  if (type === 'web') {
+    item.webOpen = $('itemWebOpen').value;
+    item.inApp = item.webOpen === 'window';
+  }
 
   /* 自由布局模式下编辑过宽/高/显示选项 → 写回布局表（新建/网格模式不写） */
   if (!childEdit && layoutMode() === 'free' && oldItem && !isFolder(oldItem)) {
@@ -6048,16 +6106,10 @@ function duplicateScheme(s) {
 }
 $('btnAddScheme').addEventListener('click', () => {
   syncSchemeFromConfig();
-  const cur = activeScheme();
   const name = $('newSchemeName').value.trim() || ('方案' + (config.schemes.length + 1));
-  const s = {
-    id: 'scheme-' + Date.now(),
-    name: nextSchemeName(name),
-    groups: JSON.parse(JSON.stringify(cur.groups || [])),
-    layout: JSON.parse(JSON.stringify(cur.layout || { mode: 'grid', items: {}, gridSizes: {} })),
-    width: cur.width,
-    height: cur.height
-  };
+  /* v2.7.0-beta2：新建方案一律用默认布局（一个空的「希沃应用」分组 + 默认网格 + 480×420），
+   * 不再复制当前方案，也不带任何功能配置。 */
+  const s = defaultLayoutScheme(nextSchemeName(name));
   config.schemes.push(s);
   applySchemeToConfig(s);
   $('newSchemeName').value = '';
@@ -6065,7 +6117,7 @@ $('btnAddScheme').addEventListener('click', () => {
   syncSettingsControls();
   renderSchemeList();
   render();
-  toast('已新增「' + s.name + '」（复制自当前方案）');
+  toast('已新增默认布局「' + s.name + '」');
 });
 
 /* ==================== 接管希沃管家助手（v2.7.0-beta1） ==================== */
@@ -6113,6 +6165,261 @@ takeoverInput.addEventListener('change', async () => {
     takeoverBusy = false;
   }
 });
+/* ==================== 配置方案 .fcpc / 主题方案 .fcps 库（v2.7.0-beta2） ====================
+ * 与布局方案同构的管理界面：保存当前为 / 应用 / 改名 / 复制 / 删除 / 导入 / 导出。
+ * .fcpc 保存完整配置；.fcps 只保存 THEME_KEYS 那组观感参数，不动快捷方式。 */
+let packKind = 'fcpc';
+const packModal = $('packModal');
+function activePackId(kind) {
+  return kind === 'fcpc' ? (config.activeConfigPack || '') : (config.activeThemePack || '');
+}
+function setActivePackId(kind, id) {
+  if (kind === 'fcpc') config.activeConfigPack = id || '';
+  else config.activeThemePack = id || '';
+}
+function saveConfigNow() {
+  clearTimeout(persistTimer);
+  config.x = Math.round(bounds.x);
+  config.y = Math.round(bounds.y);
+  config.width = Math.round(bounds.width);
+  config.height = Math.round(bounds.height);
+  syncSchemeFromConfig();
+  return API.saveConfig(config);
+}
+/* 应用 .fcpc/.fcps 后主进程已写入新配置，这里必须基于磁盘最新值补写
+ * active 标记，绝不能拿渲染层旧 config 覆盖回去。 */
+async function saveActivePackMark(kind, id) {
+  clearTimeout(persistTimer);
+  let fresh = config;
+  try { fresh = (await API.getConfig()) || config; } catch (e) { /* 沿用内存 */ }
+  fresh[kind === 'fcpc' ? 'activeConfigPack' : 'activeThemePack'] = id;
+  return API.saveConfig(fresh);
+}
+function openPackModal(kind) {
+  if (typeof API.packList !== 'function') { toast('当前环境不支持方案库'); return; }
+  packKind = kind === 'fcps' ? 'fcps' : 'fcpc';
+  $('packModalTitle').textContent = packKind === 'fcpc' ? '配置方案（.fcpc）' : '主题方案（.fcps）';
+  $('packModalTip').textContent = packKind === 'fcpc'
+    ? '保存当前完整配置（含全部布局方案、快捷方式与功能设置）；应用后整体恢复。'
+    : '只保存界面观感参数（主题、透明度、图标外观等）；应用后不动快捷方式和布局。';
+  $('newPackName').value = '';
+  $('newPackName').placeholder = packKind === 'fcpc' ? '配置方案名称' : '主题方案名称';
+  packModal.classList.remove('hidden');
+  renderPackList();
+}
+function renderPackList() {
+  const list = $('packList');
+  if (!list) return;
+  list.innerHTML = '<li class="group-row">加载中…</li>';
+  Promise.resolve(API.packList(packKind)).then((r) => {
+    list.innerHTML = '';
+    if (!r || !r.success) {
+      toast((r && r.error) || '读取方案库失败');
+      return;
+    }
+    const items = r.items || [];
+    if (!items.length) {
+      const empty = document.createElement('li');
+      empty.className = 'group-row';
+      empty.innerHTML = '<span class="group-row-name">还没有保存的方案，可在下方「保存当前为」新建一个</span>';
+      list.appendChild(empty);
+      return;
+    }
+    const active = activePackId(packKind);
+    items.forEach((p) => {
+      const li = document.createElement('li');
+      li.className = 'group-row' + (p.id === active ? ' scheme-row is-active' : '');
+      const main = document.createElement('div');
+      main.className = 'group-row-main';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'group-row-name';
+      nameEl.textContent = p.name;
+      main.appendChild(nameEl);
+      const ops = document.createElement('div');
+      ops.className = 'group-row-ops pack-row-ops';
+      const mk = (label, fn, disabled) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = label === '删除' ? 'del-group' : 'mini-btn mini-text';
+        if (label === '删除') {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('class', 'ic');
+          const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+          use.setAttribute('href', '#i-trash');
+          svg.appendChild(use);
+          b.appendChild(svg);
+          b.title = '删除';
+        } else b.textContent = label;
+        if (disabled) b.disabled = true;
+        b.addEventListener('click', fn);
+        return b;
+      };
+      ops.appendChild(mk(p.id === active ? '当前' : '应用', async () => {
+        if (p.id === active) return;
+        const a = await API.packApply(packKind, p.id);
+        if (!a || !a.success) { toast((a && a.error) || '应用失败'); return; }
+        setActivePackId(packKind, p.id);
+        await saveActivePackMark(packKind, p.id);
+        toast('已应用「' + p.name + '」，正在刷新…');
+        setTimeout(() => location.reload(), 500);
+      }, p.id === active));
+      ops.appendChild(mk('改名', () => startPackRename(li, main, p, nameEl)));
+      ops.appendChild(mk('复制', async () => {
+        const s = await API.packSave(packKind, p.name + ' 副本');
+        if (!s || !s.success) { toast((s && s.error) || '复制失败'); return; }
+        renderPackList();
+        toast('已复制为「' + s.name + '」');
+      }));
+      ops.appendChild(mk('导出', async () => {
+        const e = await API.packExport(packKind, p.id);
+        if (e && e.canceled) return;
+        if (!e || !e.success) { toast((e && e.error) || '导出失败'); return; }
+        toast('已导出到 ' + String(e.path).split(/[\\/]/).pop());
+      }));
+      ops.appendChild(mk('删除', () => {
+        if (!confirm('确定删除方案「' + p.name + '」？文件会从磁盘移除。')) return;
+        Promise.resolve(API.packDelete(packKind, p.id)).then(async (d) => {
+          if (!d || !d.success) { toast((d && d.error) || '删除失败'); return; }
+          if (active === p.id) { setActivePackId(packKind, ''); await saveActivePackMark(packKind, ''); }
+          renderPackList();
+          toast('已删除「' + p.name + '」');
+        });
+      }));
+      li.appendChild(main);
+      li.appendChild(ops);
+      list.appendChild(li);
+    });
+  }).catch((e) => toast('读取方案库失败：' + (e && e.message || e)));
+}
+function startPackRename(li, main, p, nameEl) {
+  if (li.querySelector('.group-rename-input')) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'group-rename-input';
+  input.value = p.name;
+  main.replaceChild(input, nameEl);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const v = input.value.trim();
+    if (save && v && v !== p.name) {
+      const r = await API.packRename(packKind, p.id, v);
+      if (!r || !r.success) { toast((r && r.error) || '改名失败'); renderPackList(); return; }
+      if (activePackId(packKind) === p.id) { setActivePackId(packKind, r.id); saveConfigNow(); }
+      toast('已重命名为「' + r.name + '」');
+    }
+    renderPackList();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    e.stopPropagation();
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+if ($('btnCfgManage')) $('btnCfgManage').addEventListener('click', () => openPackModal('fcpc'));
+if ($('btnThemePackManage')) $('btnThemePackManage').addEventListener('click', () => openPackModal('fcps'));
+if ($('btnPackClose')) $('btnPackClose').addEventListener('click', () => packModal.classList.add('hidden'));
+if ($('btnAddPack')) {
+  $('btnAddPack').addEventListener('click', async () => {
+    const name = $('newPackName').value.trim();
+    await saveConfigNow();   // 先落盘，保证存的是当前内存里的设置
+    const r = await API.packSave(packKind, name);
+    if (!r || !r.success) { toast((r && r.error) || '保存失败'); return; }
+    setActivePackId(packKind, r.id);
+    saveConfigNow();
+    $('newPackName').value = '';
+    renderPackList();
+    toast('已保存为「' + r.name + '」');
+  });
+}
+if ($('btnPackImport')) {
+  $('btnPackImport').addEventListener('click', async () => {
+    const r = await API.packImport(packKind);
+    if (r && r.canceled) return;
+    if (!r || !r.success) { toast((r && r.error) || '导入失败'); return; }
+    renderPackList();
+    toast('已导入「' + r.id + '」');
+  });
+}
+
+/* ==================== 网页在组件窗口内打开（v2.7.0-beta2） ====================
+ * 标题栏带「返回」按钮，点返回回到快捷方式主界面；只在 http/https 放行。 */
+function webOpenMode(it) {
+  if (!it) return 'system';
+  if (it.webOpen === 'system' || it.webOpen === 'window' || it.webOpen === 'widget') return it.webOpen;
+  return it.inApp === true ? 'window' : 'system';  // 兼容 beta1 的 inApp 布尔字段
+}
+function openInlineWebView(rawUrl) {
+  let u;
+  try { u = new URL(String(rawUrl || '').trim()); } catch (e) { toast('网址格式不对'); return; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') { toast('组件窗口内只支持 http / https 网址'); return; }
+  const overlay = $('webViewOverlay'), host = $('webViewHost');
+  if (!overlay || !host) return;
+  host.innerHTML = '';
+  $('webViewTitle').textContent = u.hostname;
+  overlay.classList.remove('hidden');
+  if (typeof API.setWebViewOverlayActive === 'function') API.setWebViewOverlayActive(true);
+  let el;
+  try { el = document.createElement('webview'); } catch (e) { el = null; }
+  /* 只有主进程开了 webviewTag 时它才是真 <webview>（带 getURL 等方法），
+   * 否则是 HTMLUnknownElement，退回 iframe 兜底。 */
+  if (el && typeof el.getURL === 'function') {
+    el.setAttribute('src', u.href);
+    el.setAttribute('allowpopups', '');
+    el.addEventListener('did-navigate', () => {
+      $('webViewTitle').textContent = el.getURL ? el.getURL() : u.hostname;
+    });
+    el.addEventListener('page-title-updated', (e) => {
+      if (e && e.title) $('webViewTitle').textContent = e.title;
+    });
+    el.addEventListener('new-window', (e) => {
+      const next = e && e.url;
+      if (next && /^https?:\/\//i.test(next)) el.setAttribute('src', next);
+    });
+    host.appendChild(el);
+  } else {
+    /* 浏览器预览模式没有 <webview>，用 iframe 兜底（部分站点会拒绝嵌套，属正常） */
+    const iframe = document.createElement('iframe');
+    iframe.src = u.href;
+    iframe.title = '网页预览';
+    host.appendChild(iframe);
+  }
+  overlay._webEl = el || host.querySelector('iframe');
+  overlay._webUrl = u.href;
+}
+function closeInlineWebView() {
+  const overlay = $('webViewOverlay'), host = $('webViewHost');
+  if (!overlay) return;
+  const el = overlay._webEl;
+  if (el && el.setAttribute) { try { el.setAttribute('src', 'about:blank'); } catch (e) {} }
+  if (host) host.innerHTML = '';
+  overlay._webEl = null;
+  overlay._webUrl = '';
+  overlay.classList.add('hidden');
+  if (typeof API.setWebViewOverlayActive === 'function') API.setWebViewOverlayActive(false);
+}
+if ($('btnWebViewBack')) $('btnWebViewBack').addEventListener('click', closeInlineWebView);
+if ($('btnWebViewReload')) {
+  $('btnWebViewReload').addEventListener('click', () => {
+    const overlay = $('webViewOverlay'), el = overlay && overlay._webEl;
+    if (el) { try { if (el.reload) el.reload(); else el.src = overlay._webUrl; } catch (e) {} }
+  });
+}
+if ($('btnWebViewExternal')) {
+  $('btnWebViewExternal').addEventListener('click', () => {
+    const overlay = $('webViewOverlay');
+    const u = overlay && overlay._webUrl;
+    if (u && typeof API.openExternal === 'function') API.openExternal(u);
+  });
+}
+if (typeof API.onWebViewOpen === 'function') {
+  API.onWebViewOpen((url) => openInlineWebView(url));
+}
+
 $('rowCiLink').addEventListener('click', () => toast('CI 联动敬请期待'));
 
 /* ============================================================================
@@ -6983,4 +7290,16 @@ if (typeof API.onTrayAction === 'function') {
   pushWearState();
   /* v2.7.0-beta1：读取希沃管家助手接管状态（HKLM 注册表，不写 config） */
   syncTakeoverStatus();
+  /* v2.7.0-beta2：预发布版本默认进预发布更新通道，方便后续 beta 之间应用内升级；
+   * 用户手动切过通道就尊重他的选择，不再自动改。 */
+  if (typeof API.getAppVersion === 'function') {
+    try {
+      const ver = await API.getAppVersion();
+      if (/-beta|-alpha|-rc/i.test(String(ver || '')) && !config.updateChannelSet) {
+        config.updateChannel = 'pre';
+        persist();
+        syncChannelSeg();
+      }
+    } catch (e) { /* 取不到版本不影响启动 */ }
+  }
 })();

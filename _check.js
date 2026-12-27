@@ -1225,8 +1225,9 @@ const checks = [
     html.includes('data-act="sortAsc"') && html.includes('data-act="sortDesc"')],
   ['v2.4.6: 编辑模式菜单项只在编辑态露出', css.includes('body.edit-mode .ctx-menu .ctx-sort')],
   ['v2.4.6: 设置面板描述文字已清空（只留 JS 回填的 fixedPaletteHint + v2.6.2 每日主题说明）',
-    /* v2.6.8 又添了两条（模糊度说明 / 图标大小说明）；v2.7.0-beta1 加接管提示 */
-    (html.match(/class="row-hint/g) || []).length === 5 &&
+    /* v2.6.8 又添了两条（模糊度说明 / 图标大小说明）；v2.7.0-beta1 加接管提示；
+     * v2.7.0-beta2 加布局方案「只管布局」说明 */
+    (html.match(/class="row-hint/g) || []).length === 6 &&
     html.includes('id="fixedPaletteHint"') && !html.includes('themeManageHint')],
   ['v2.4.6: 占用程序弹窗（三键：关闭占用并重试 / 直接重试 / 取消）',
     app.includes('showOccupiedDialog') && main.includes("'close-drive-occupants'") &&
@@ -1879,7 +1880,7 @@ const checks = [
     main.includes("ipcMain.handle('update-download'") &&
     main.includes("ipcMain.handle('update-install'") &&
     main.includes("crypto.createHash('sha256')") &&
-    main.includes("release-assets\\.githubusercontent\\.com") &&
+    /githubusercontent\.com/.test(main) &&
     main.includes("if (hash !== d.sha256) throw new Error('安装包已被修改，请重新下载')") &&
     pre.includes("downloadUpdate: (opts) => ipcRenderer.invoke('update-download', opts)") &&
     pre.includes("installUpdate: () => ipcRenderer.invoke('update-install')") &&
@@ -1916,7 +1917,7 @@ const checks = [
     main.includes("ipcMain.handle('takeover-status'") &&
     main.includes("ipcMain.handle('takeover-set'") &&
     main.includes("const TAKEOVER_REG = 'SOFTWARE\\\\SeewoServiceCustom'") &&
-    main.includes("['query', 'HKLM\\\\' + TAKEOVER_REG, '/v', 'hideAssistant', '/reg:' + bits]") &&
+    main.includes('const TAKEOVER_READ_PS') &&
     main.includes("[Microsoft.Win32.RegistryView]::$view") &&
     main.includes("SetValue('hideAssistant', $val, [Microsoft.Win32.RegistryValueKind]::DWord)") &&
     main.includes('-Verb RunAs -WindowStyle Hidden -Wait') &&
@@ -1936,7 +1937,7 @@ const checks = [
   ['v2.7.0-beta1: 多布局方案（现存迁移为方案1 + 新增/切换/改名/复制/删除）',
     html.includes('id="rowScheme"') && html.includes('id="schemeSelect"') &&
     html.includes('id="schemeModal"') && html.includes('id="btnAddScheme"') &&
-    app.includes("name: '方案1'") &&
+    app.includes("defaultLayoutScheme('方案1', 'scheme-1')") &&
     app.includes('function ensureSchemes()') &&
     app.includes('function activeScheme()') &&
     app.includes('function syncSchemeFromConfig()') &&
@@ -1948,13 +1949,54 @@ const checks = [
     app.includes('syncSchemeFromConfig();') &&
     main.includes("(out.schemes || []).forEach((s) => {") &&
     main.includes("(incoming.schemes || []).forEach((s) => {")],
-  ['v2.7.0-beta1: 网页快捷方式可选在窗口内打开',
-    html.includes('id="webOpenField"') && html.includes('id="itemWebInApp"') &&
+  ['v2.7.0-beta1: 网页快捷方式可选在应用内窗口打开',
+    html.includes('id="webOpenField"') && html.includes('id="itemWebOpen"') &&
     app.includes("$('webOpenField').classList.toggle('hidden', t !== 'web')") &&
-    app.includes("if (type === 'web') item.inApp = $('itemWebInApp').checked === true;") &&
-    main.includes('function openInAppWindow(rawUrl)') &&
-    main.includes('if (u.protocol !== \'http:\' && u.protocol !== \'https:\')') &&
-    main.includes('if (item.inApp) return openInAppWindow(item.target);')],
+    main.includes('function openInAppWindow(rawUrl)')],
+  /* ====== v2.7.0-beta2 ====== */
+  ['v2.7.0-beta2: 接管状态以注册表实际值为准（不再依赖 reg.exe，消除误报失败）',
+    !main.includes("execFileSync('reg.exe'") &&
+    main.includes("execFileSync('powershell.exe'") &&
+    main.includes('const state = readTakeoverStatus();') &&
+    main.includes('if (state.enabled === on)')],
+  ['v2.7.0-beta2: 布局方案只管布局 + 新建方案用默认布局',
+    app.includes('function defaultLayoutScheme(name, id)') &&
+    app.includes("groups: [{ id: 'group-1', name: '希沃应用', items: [] }]") &&
+    app.includes('const s = defaultLayoutScheme(nextSchemeName(name));') &&
+    app.includes('已新增默认布局') &&
+    html.includes('仅切换布局与快捷方式，不影响功能配置') &&
+    main.includes('布局方案只保留布局字段，绝不把功能配置塞进方案里')],
+  ['v2.7.0-beta2: 配置 .fcpc / 主题 .fcps 管理界面（保存/应用/改名/复制/删除/导入/导出）',
+    html.includes('id="packModal"') && html.includes('id="packList"') &&
+    html.includes('id="btnCfgManage"') && html.includes('id="btnThemePackManage"') &&
+    html.includes('id="btnAddPack"') && html.includes('id="btnPackImport"') &&
+    app.includes('function openPackModal(kind)') && app.includes('function renderPackList()') &&
+    ['pack-list', 'pack-save', 'pack-apply', 'pack-rename', 'pack-delete', 'pack-import', 'pack-export']
+      .every((k) => main.includes("ipcMain.handle('" + k + "'")) &&
+    ['packList', 'packSave', 'packApply', 'packRename', 'packDelete', 'packImport', 'packExport']
+      .every((k) => pre.includes(k + ':')) &&
+    main.includes('function buildConfigZip(cfg)') && main.includes('function buildThemeZip(cfg)')],
+  ['v2.7.0-beta2: 更新弹窗保留跳转 GitHub + 下载走 DoH 兜底 + 调试模式可改下载位置',
+    html.includes('id="btnUpdateGithub"') &&
+    app.includes("$('btnUpdateGithub').addEventListener('click'") &&
+    app.includes('opts.assetUrl = updateInfo.asset.browser_download_url') &&
+    main.includes('dohResolve(u.hostname)') &&
+    /githubusercontent\.com/.test(main) &&
+    html.includes('id="setUpdateDir"') && html.includes('id="btnPickUpdateDir"') &&
+    html.includes('id="btnSaveUpdateDir"') &&
+    app.includes('config.updateDir = v;') &&
+    main.includes('loadConfig().updateDir')],
+  ['v2.7.0-beta2: 网页三选项（组件窗口内带返回 / 独立窗口 / 系统浏览器）',
+    html.includes('value="system"') && html.includes('value="window"') && html.includes('value="widget"') &&
+    html.includes('id="webViewOverlay"') && html.includes('id="btnWebViewBack"') &&
+    app.includes('function webOpenMode(it)') && app.includes('function openInlineWebView(rawUrl)') &&
+    app.includes('function closeInlineWebView()') &&
+    main.includes('webviewTag: true') &&
+    main.includes("mainWindow.webContents.send('web-open-widget', u.href)") &&
+    main.includes("ipcMain.on('web-overlay-active'") &&
+    pre.includes('onWebViewOpen: (callback)') &&
+    app.includes('API.setWebViewOverlayActive(true)') &&
+    app.includes('API.setWebViewOverlayActive(false)')],
 ];
 let bad = 0;
 checks.forEach((c) => {

@@ -252,6 +252,24 @@
 
     <!-- 操作提示（不拦截点击） -->
     <div class="hint">右键 / 长按 打开菜单</div>
+
+    <!-- v2.7.0-beta2：网页「在组件窗口内打开」——覆盖在小部件内容之上，
+         标题栏带「返回」，点返回回到快捷方式主界面。 -->
+    <div id="webViewOverlay" class="webview-overlay hidden">
+      <header class="webview-bar">
+        <button id="btnWebViewBack" class="webview-back" type="button" title="返回">
+          <svg class="ic"><use href="#i-up"/></svg><span>返回</span>
+        </button>
+        <span id="webViewTitle" class="webview-title">加载中…</span>
+        <button id="btnWebViewReload" class="webview-act" type="button" title="刷新">
+          <svg class="ic"><use href="#i-refresh"/></svg>
+        </button>
+        <button id="btnWebViewExternal" class="webview-act" type="button" title="在系统浏览器打开">
+          <svg class="ic"><use href="#i-link"/></svg>
+        </button>
+      </header>
+      <div id="webViewHost" class="webview-host"></div>
+    </div>
   </div>
 
   <!-- 右键 / 长按 弹出菜单（不在主界面上） -->
@@ -319,8 +337,8 @@
         <span>分组</span>
         <button id="btnManageGroups" class="text-btn">管理分组</button>
       </div>
-      <!-- v2.7.0-beta1：多布局方案。当前配置迁移为「方案1」，下拉直接切换，
-           管理弹窗负责新增 / 重命名 / 复制 / 删除。 -->
+      <!-- v2.7.0-beta1/beta2：多布局方案。只管布局（分组/快捷方式/坐标/窗口尺寸），
+           不碰任何功能配置；当前配置迁移为「方案1」，新建方案是默认布局。 -->
       <div class="row" id="rowScheme">
         <span>布局方案</span>
         <div class="btn-row">
@@ -328,6 +346,7 @@
           <button id="btnSchemeManage" class="text-btn" type="button">管理</button>
         </div>
       </div>
+      <p class="row-hint">仅切换布局与快捷方式，不影响功能配置</p>
       <!-- v2.7.0-beta1：接管希沃管家原生桌面助手（写 HKLM 定制开关 hideAssistant，
            点击时弹一次 UAC）。状态由主进程读注册表回显，不存进 config。 -->
       <label class="row toggle" id="rowTakeoverSeewo">
@@ -352,10 +371,11 @@
            命中的是整行 <div>，表现为"按钮完全没反应"）。文字按钮统一放 .btn-row。
            smoke/_check 都有守卫，_rt/_packui.js 用真实鼠标事件复现过。 -->
       <div class="row" id="rowBackup">
-        <span>配置备份</span>
+        <span>配置方案</span>
         <div class="btn-row">
-          <button id="btnCfgExport" class="text-btn">导出 .fcpc</button>
-          <button id="btnCfgImport" class="text-btn">导入 .fcpc</button>
+          <button id="btnCfgManage" class="text-btn" type="button">管理 .fcpc</button>
+          <button id="btnCfgExport" class="text-btn">导出</button>
+          <button id="btnCfgImport" class="text-btn">导入</button>
         </div>
       </div>
       <!-- v2.5.3：原「主题」行（管理主题 / 获取更多主题）已并入上面的「主题管理」入口
@@ -363,8 +383,9 @@
       <div class="row" id="rowThemePack">
         <span>主题方案</span>
         <div class="btn-row">
-          <button id="btnThemeExport" class="text-btn">导出 .fcps</button>
-          <button id="btnThemeImport" class="text-btn">导入 .fcps</button>
+          <button id="btnThemePackManage" class="text-btn" type="button">管理 .fcps</button>
+          <button id="btnThemeExport" class="text-btn">导出</button>
+          <button id="btnThemeImport" class="text-btn">导入</button>
         </div>
       </div>
 
@@ -778,10 +799,17 @@
           <span>更新服务器</span>
           <input type="text" id="setUpdateApi" placeholder="默认 GitHub API" />
         </div>
+        <!-- v2.7.0-beta2：更新包下载位置（留空 = 系统临时目录/FClassPal-updates） -->
+        <div class="row">
+          <span>下载位置</span>
+          <input type="text" id="setUpdateDir" placeholder="默认：系统临时目录" />
+        </div>
         <div class="row">
           <span></span>
           <div class="btn-row">
             <button id="btnSaveUpdateApi" class="text-btn" type="button">保存服务器</button>
+            <button id="btnPickUpdateDir" class="text-btn" type="button">选择目录</button>
+            <button id="btnSaveUpdateDir" class="text-btn" type="button">保存位置</button>
             <button id="btnDebugExit" class="text-btn" type="button">退出调试模式</button>
           </div>
         </div>
@@ -833,14 +861,15 @@
           <small class="field-tip">工具由希沃管家 / 桌面侧边栏提供；如果电脑上装的位置特殊，可把上方「目标」改成工具 exe 的完整路径</small>
         </div>
 
-        <!-- v2.7.0-beta1：网页链接可选在 FClassPal 自己的窗口内打开（不调用系统浏览器） -->
+        <!-- v2.7.0-beta2：网页链接三选项 —— 系统浏览器 / 独立窗口 / 组件窗口内（标题栏带返回） -->
         <div class="field hidden" id="webOpenField">
           <span>打开方式</span>
-          <label class="layout-param toggle-inline">
-            <span>在 FClassPal 窗口内打开</span>
-            <input type="checkbox" id="itemWebInApp" />
-          </label>
-          <small class="field-tip">开启后点这个链接会在应用内窗口打开，不跳转系统浏览器</small>
+          <select id="itemWebOpen" class="theme-select">
+            <option value="system">在系统浏览器打开</option>
+            <option value="window">在独立窗口打开</option>
+            <option value="widget">在组件窗口内打开（标题栏带返回）</option>
+          </select>
+          <small class="field-tip">「组件窗口内」直接在小部件里显示网页，点标题栏「返回」回到快捷方式</small>
         </div>
 
         <!-- 图标：预设 / 自定义字符 / 本地图片 -->
@@ -944,8 +973,7 @@
     </div>
   </div>
 
-  <!-- 布局方案管理弹窗（v2.7.0-beta1）：新增 / 切换 / 重命名 / 复制 / 删除。
-       每个方案独立保存分组、快捷方式与布局坐标，切换即整棵换掉。 -->
+  <!-- 布局方案管理弹窗（v2.7.0-beta1/beta2）：只管布局，新增即默认布局。 -->
   <div id="schemeModal" class="modal hidden">
     <div class="modal-card small">
       <div class="modal-header">
@@ -953,10 +981,34 @@
         <button class="panel-close" id="btnSchemeClose"><svg class="ic"><use href="#i-x"/></svg></button>
       </div>
       <div class="modal-body">
+        <p class="modal-tip">只保存分组、快捷方式与布局坐标，不影响功能配置；新增方案使用默认布局。</p>
         <ul id="schemeList" class="group-list"></ul>
         <div class="add-group-row">
           <input type="text" id="newSchemeName" placeholder="新方案名称" />
-          <button id="btnAddScheme" class="primary-btn">新增方案</button>
+          <button id="btnAddScheme" class="primary-btn">新增默认布局</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 配置方案 / 主题方案管理弹窗（v2.7.0-beta2）：与布局方案同构
+       .fcpc = 完整配置方案；.fcps = 主题观感方案。支持保存当前为 / 应用 /
+       改名 / 复制 / 删除 / 导入 / 导出到文件夹。 -->
+  <div id="packModal" class="modal hidden">
+    <div class="modal-card small">
+      <div class="modal-header">
+        <span id="packModalTitle">方案管理</span>
+        <button class="panel-close" id="btnPackClose"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-tip" id="packModalTip"></p>
+        <ul id="packList" class="group-list"></ul>
+        <div class="add-group-row">
+          <input type="text" id="newPackName" placeholder="方案名称" />
+          <button id="btnAddPack" class="primary-btn">保存当前为</button>
+        </div>
+        <div class="btn-row pack-import-row">
+          <button id="btnPackImport" class="text-btn" type="button">导入方案文件</button>
         </div>
       </div>
     </div>
@@ -1031,6 +1083,7 @@
       </div>
       <div class="modal-footer">
         <button id="btnUpdateIgnore" class="ghost-btn">忽略此版本</button>
+        <button id="btnUpdateGithub" class="ghost-btn" type="button">去 GitHub</button>
         <button id="btnUpdateFallback" class="ghost-btn hidden">打开下载目录</button>
         <div class="spacer"></div>
         <button id="btnUpdateGo" class="primary-btn">下载并安装</button>

@@ -54,6 +54,14 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   importConfig: () => ipcRenderer.invoke('import-config'),
   exportTheme: () => ipcRenderer.invoke('export-theme'),
   importTheme: () => ipcRenderer.invoke('import-theme'),
+  /* v2.7.0-beta2：.fcpc 配置方案 / .fcps 主题方案库（与布局方案同构的管理界面） */
+  packList: (kind) => ipcRenderer.invoke('pack-list', kind),
+  packSave: (kind, name) => ipcRenderer.invoke('pack-save', kind, name),
+  packApply: (kind, id) => ipcRenderer.invoke('pack-apply', kind, id),
+  packRename: (kind, id, name) => ipcRenderer.invoke('pack-rename', kind, id, name),
+  packDelete: (kind, id) => ipcRenderer.invoke('pack-delete', kind, id),
+  packImport: (kind) => ipcRenderer.invoke('pack-import', kind),
+  packExport: (kind, id) => ipcRenderer.invoke('pack-export', kind, id),
   /* v2.5.0：主题包（.fcpt）管理 —— 主题与应用本体分离后，角色主题靠这套接口增删排序 */
   themesList: () => ipcRenderer.invoke('themes-list'),
   themesCss: (id) => ipcRenderer.invoke('themes-css', id),
@@ -147,5 +155,12 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   /* v2.7.0-beta1：接管希沃管家原生桌面助手（UAC 提权写 HKLM 定制开关） */
   takeoverStatus: () => ipcRenderer.invoke('takeover-status'),
-  setTakeoverSeewo: (on) => ipcRenderer.invoke('takeover-set', !!on)
+  setTakeoverSeewo: (on) => ipcRenderer.invoke('takeover-set', !!on),
+  /* v2.7.0-beta2：主进程让网页在组件窗口内打开（标题栏带返回） */
+  onWebViewOpen: (callback) => {
+    const handler = (_e, url) => callback(url);
+    ipcRenderer.on('web-open-widget', handler);
+    return () => ipcRenderer.removeListener('web-open-widget', handler);
+  },
+  setWebViewOverlayActive: (on) => ipcRenderer.send('web-overlay-active', !!on)
 });

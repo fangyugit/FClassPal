@@ -5,7 +5,7 @@ const {
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const { pathToFileURL, fileURLToPath } = require('url');
 const https = require('https');   // v2.5.0：检测更新拉 GitHub latest release
 const crypto = require('crypto'); // v2.6.4：WearOS 配对 token
@@ -149,6 +149,9 @@ let keepBottom = true;
  * 产生"来回跳 / 画面闪"：
  *   ① 不再把主进程读到的 bounds 回推给渲染层（渲染层自己算的位置才是对的）
  *   ② 不再因为抢到焦点就 moveBottom（拖拽拿到焦点是常态，压回去等于改 Z 序） */
+/* v2.7.0-beta2：网页在组件窗口内打开时临时上浮，否则置底逻辑会在一获焦时
+ * 立刻把窗口压回桌面最底层，网页根本点不动；点「返回」后立刻沉回去。 */
+let webOverlayActive = false;
 let renderDragging = false;
 let dragEndTimer = 0;          // set-dragging(false) 后的收尾延迟句柄（上面已用到）
 let lastProgrammaticMove = 0;  // 最近一次"渲染层叫我把窗口挪到这"的时间戳
@@ -163,7 +166,7 @@ function enforceTaskbarHidden() {
 }
 
 function applyKeepBottom() {
-  if (keepBottom && mainWindow && !mainWindow.isDestroyed() && !renderDragging) {
+  if (keepBottom && !webOverlayActive && mainWindow && !mainWindow.isDestroyed() && !renderDragging) {
     try { mainWindow.moveBottom(); } catch (e) { /* 忽略 */ }
   }
 }
@@ -730,7 +733,8 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      webviewTag: true   // v2.7.0-beta2：网页「在组件窗口内打开」用 <webview>
     }
   });
 
@@ -747,7 +751,7 @@ function createWindow() {
   // 置底核心：窗口一获得焦点就会被系统提到前面，抢到焦点立刻压回去
   mainWindow.on('focus', () => {
     enforceTaskbarHidden();
-    if (keepBottom) {
+    if (keepBottom && !webOverlayActive) {
       try { mainWindow.moveBottom(); } catch (e) { /* 忽略 */ }
     }
   });
@@ -1313,7 +1317,19 @@ function openInAppWindow(rawUrl) {
 ipcMain.handle('open-target', async (event, item) => {
   try {
     if (item.type === 'web') {
-      if (item.inApp) return openInAppWindow(item.target);
+      /* v2.7.0-beta2：三选项 system / window / widget；兼容 beta1 的 inApp 布尔 */
+      const mode = item.webOpen || (item.inApp ? 'window' : 'system');
+      if (mode === 'widget') {
+        let u;
+        try { u = new URL(String(item.target || '').trim()); } catch (e) { u = null; }
+        if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) {
+          return { success: false, error: '组件窗口内打开只支持 http / https 网址' };
+        }
+        if (!mainWindow || mainWindow.isDestroyed()) return { success: false, error: '窗口已关闭' };
+        mainWindow.webContents.send('web-open-widget', u.href);
+        return { success: true };
+      }
+      if (mode === 'window') return openInAppWindow(item.target);
       await shell.openExternal(item.target);
     } else if (item.type === 'seewo') {
       return await launchSeewoTool(item);
@@ -1939,6 +1955,14 @@ ipcMain.on('window-close', () => {
   if (mainWindow) mainWindow.close();
 });
 
+/* v2.7.0-beta2：组件窗口内打开网页时临时上浮，返回后恢复置底 */
+ipcMain.on('web-overlay-active', (_event, value) => {
+  webOverlayActive = !!value;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try { mainWindow.setAlwaysOnTop(webOverlayActive); } catch (e) { /* 忽略 */ }
+  if (!webOverlayActive) applyKeepBottom();
+});
+
 /* 置底开关：渲染层设置面板的"窗口置底" */
 ipcMain.on('set-keep-bottom', (event, value) => {
   keepBottom = !!value;
@@ -2310,9 +2334,93 @@ function countItems(cfg) {
   return n;
 }
 
+/* 纯函数：从配置对象构造 .fcpc 字节流（导出对话框与方案库共用） */
+function buildConfigZip(cfg) {
+  const out = JSON.parse(JSON.stringify(cfg));
+  ['x', 'y', 'width', 'height', 'themeMigratedToTransparent', 'autoLaunch'].forEach((k) => delete out[k]);
+  /* v2.7.0-beta2：布局方案只保留布局字段，绝不把功能配置塞进方案里 */
+  if (Array.isArray(out.schemes)) {
+    out.schemes = out.schemes.map((s) => ({
+      id: s.id, name: s.name, groups: s.groups || [],
+      layout: s.layout || { mode: 'grid', items: {}, gridSizes: {} },
+      width: s.width, height: s.height
+    }));
+  }
+  const bag = {}; const misses = [];
+  (out.groups || []).forEach((g) => walkPackIcons(g.items || [], 'pack', bag, misses));
+  /* v2.7.0-beta1：其余布局方案里也可能有自定义图标，一并打包 */
+  (out.schemes || []).forEach((s) => {
+    (s.groups || []).forEach((g) => walkPackIcons(g.items || [], 'pack', bag, misses));
+  });
+  if (out.background && out.background.path) {
+    if (fs.existsSync(out.background.path)) {
+      const key = 'assets/background' + (path.extname(out.background.path) || '.jpg');
+      try { bag[key] = fs.readFileSync(out.background.path); out.background.path = key; }
+      catch (e) { out.background.enabled = false; out.background.path = ''; misses.push('背景图'); }
+    } else { out.background.enabled = false; out.background.path = ''; misses.push('背景图（源文件已不在）'); }
+  }
+  const entries = [
+    { name: 'manifest.json', data: JSON.stringify({ kind: 'fcpc', app: 'FClassPal', version: 1, appVersion: app.getVersion(), exportedAt: new Date().toISOString() }, null, 2) },
+    { name: 'config.json', data: JSON.stringify(out, null, 2) }
+  ];
+  for (const k of Object.keys(bag)) entries.push({ name: k, data: bag[k] });
+  entries.push({
+    name: '说明.txt',
+    data: [
+      'FClassPal 配置包（.fcpc）',
+      '',
+      'manifest.json  包信息',
+      'config.json    全部设置与分组/快捷方式（JSON，可直接读）',
+      'icons/         各快捷方式的自定义图标图片',
+      'assets/        自定义背景图（如有）',
+      '',
+      '快捷方式数：' + countItems(out),
+      (misses.length ? '未能打包（文件缺失）：' + misses.join('、') : '全部资产完整'),
+      '',
+      '导入：设置面板「配置备份 → 管理」里导入，或直接导入 .fcpc。'
+    ].join('\r\n')
+  });
+  return { buf: createZip(entries), items: countItems(out), misses };
+}
+
+/* 纯函数：解包并把 .fcpc 应用到本机配置 */
+function applyConfigZip(buf) {
+  const zip = readZip(buf);
+  const byName = {};
+  zip.forEach((e) => { byName[e.name] = e.data; });
+  let manifest = {};
+  try { manifest = JSON.parse(byName['manifest.json'].toString('utf8')); } catch (e) { /* 无清单也能试 */ }
+  if (manifest.kind && manifest.kind !== 'fcpc') {
+    return { success: false, error: '这不是配置包（是 ' + manifest.kind + '），请在「主题方案」处导入' };
+  }
+  if (!byName['config.json']) return { success: false, error: '包里没有 config.json，文件可能不完整' };
+  const incoming = JSON.parse(byName['config.json'].toString('utf8'));
+  const bag = {};
+  zip.forEach((e) => { if (e.name !== 'manifest.json' && e.name !== 'config.json' && e.name !== '说明.txt') bag[e.name] = e.data; });
+  const misses = [];
+  (incoming.groups || []).forEach((g) => walkPackIcons(g.items || [], 'unpack', bag, misses));
+  (incoming.schemes || []).forEach((s) => {
+    (s.groups || []).forEach((g) => walkPackIcons(g.items || [], 'unpack', bag, misses));
+  });
+  if (incoming.background && /^assets\//.test(incoming.background.path || '')) {
+    const data = bag[incoming.background.path];
+    if (data) {
+      if (!fs.existsSync(CONFIG_DIR)) fs.mkdirSync(CONFIG_DIR, { recursive: true });
+      const dest = path.join(CONFIG_DIR, 'imported-background-' + packStamp() + path.extname(incoming.background.path || '.jpg'));
+      fs.writeFileSync(dest, data);
+      incoming.background.path = dest;
+    } else { incoming.background.enabled = false; incoming.background.path = ''; misses.push('背景图'); }
+  }
+  // 机器相关的字段以本机为准，不吃包里的
+  const cur = loadConfig();
+  ['x', 'y', 'width', 'height', 'autoLaunch'].forEach((k) => { incoming[k] = cur[k]; });
+  incoming.themeMigratedToTransparent = true;
+  saveConfig(incoming);
+  return { success: true, items: countItems(incoming), misses, theme: incoming.theme };
+}
+
 ipcMain.handle('export-config', async () => {
   try {
-    const cfg = loadConfig();
     // v2.5.0：导出改为「选文件夹」——用户反馈另存为对话框不直观
     const r = await dialog.showOpenDialog(mainWindow, {
       title: '选择导出位置（配置包会保存到你选的文件夹里）',
@@ -2320,47 +2428,10 @@ ipcMain.handle('export-config', async () => {
       properties: ['openDirectory', 'createDirectory']
     });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
-    const dir = r.filePaths[0];
-    const base = 'FClassPal-配置-' + packStamp();
-    const outPath = uniquePath(path.join(dir, base + '.fcpc'));
-    const out = JSON.parse(JSON.stringify(cfg));
-    ['x', 'y', 'width', 'height', 'themeMigratedToTransparent', 'autoLaunch'].forEach((k) => delete out[k]);
-    const bag = {}; const misses = [];
-    (out.groups || []).forEach((g) => walkPackIcons(g.items || [], 'pack', bag, misses));
-    /* v2.7.0-beta1：其余布局方案里也可能有自定义图标，一并打包 */
-    (out.schemes || []).forEach((s) => {
-      (s.groups || []).forEach((g) => walkPackIcons(g.items || [], 'pack', bag, misses));
-    });
-    if (out.background && out.background.path) {
-      if (fs.existsSync(out.background.path)) {
-        const key = 'assets/background' + (path.extname(out.background.path) || '.jpg');
-        try { bag[key] = fs.readFileSync(out.background.path); out.background.path = key; }
-        catch (e) { out.background.enabled = false; out.background.path = ''; misses.push('背景图'); }
-      } else { out.background.enabled = false; out.background.path = ''; misses.push('背景图（源文件已不在）'); }
-    }
-    const entries = [
-      { name: 'manifest.json', data: JSON.stringify({ kind: 'fcpc', app: 'FClassPal', version: 1, appVersion: app.getVersion(), exportedAt: new Date().toISOString() }, null, 2) },
-      { name: 'config.json', data: JSON.stringify(out, null, 2) }
-    ];
-    for (const k of Object.keys(bag)) entries.push({ name: k, data: bag[k] });
-    entries.push({
-      name: '说明.txt',
-      data: [
-        'FClassPal 配置包（.fcpc）',
-        '',
-        'manifest.json  包信息',
-        'config.json    全部设置与分组/快捷方式（JSON，可直接读）',
-        'icons/         各快捷方式的自定义图标图片',
-        'assets/        自定义背景图（如有）',
-        '',
-        '快捷方式数：' + countItems(out),
-        (misses.length ? '未能打包（文件缺失）：' + misses.join('、') : '全部资产完整'),
-        '',
-        '导入：设置面板最下面「配置备份 → 导入」，选择本文件即可。'
-      ].join('\r\n')
-    });
-    fs.writeFileSync(outPath, createZip(entries));
-    return { success: true, path: outPath, items: countItems(out), misses };
+    const outPath = uniquePath(path.join(r.filePaths[0], 'FClassPal-配置-' + packStamp() + '.fcpc'));
+    const built = buildConfigZip(loadConfig());
+    fs.writeFileSync(outPath, built.buf);
+    return { success: true, path: outPath, items: built.items, misses: built.misses };
   } catch (e) {
     return { success: false, error: e.message };
   }
@@ -2374,36 +2445,7 @@ ipcMain.handle('import-config', async () => {
       properties: ['openFile']
     });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
-    const zip = readZip(fs.readFileSync(r.filePaths[0]));
-    const byName = {};
-    zip.forEach((e) => { byName[e.name] = e.data; });
-    let manifest = {};
-    try { manifest = JSON.parse(byName['manifest.json'].toString('utf8')); } catch (e) { /* 无清单也能试 */ }
-    if (manifest.kind && manifest.kind !== 'fcpc') return { success: false, error: '这不是配置包（是 ' + manifest.kind + '），请在「主题方案」处导入' };
-    if (!byName['config.json']) return { success: false, error: '包里没有 config.json，文件可能不完整' };
-    const incoming = JSON.parse(byName['config.json'].toString('utf8'));
-    const bag = {};
-    zip.forEach((e) => { if (e.name !== 'manifest.json' && e.name !== 'config.json' && e.name !== '说明.txt') bag[e.name] = e.data; });
-    const misses = [];
-    (incoming.groups || []).forEach((g) => walkPackIcons(g.items || [], 'unpack', bag, misses));
-    (incoming.schemes || []).forEach((s) => {
-      (s.groups || []).forEach((g) => walkPackIcons(g.items || [], 'unpack', bag, misses));
-    });
-    if (incoming.background && /^assets\//.test(incoming.background.path || '')) {
-      const data = bag[incoming.background.path];
-      if (data) {
-        if (!fs.existsSync(CONFIG_DIR)) fs.mkdirSync(CONFIG_DIR, { recursive: true });
-        const dest = path.join(CONFIG_DIR, 'imported-background-' + packStamp() + path.extname(incoming.background.path || '.jpg'));
-        fs.writeFileSync(dest, data);
-        incoming.background.path = dest;
-      } else { incoming.background.enabled = false; incoming.background.path = ''; misses.push('背景图'); }
-    }
-    // 机器相关的字段以本机为准，不吃包里的
-    const cur = loadConfig();
-    ['x', 'y', 'width', 'height', 'autoLaunch'].forEach((k) => { incoming[k] = cur[k]; });
-    incoming.themeMigratedToTransparent = true;
-    saveConfig(incoming);
-    return { success: true, items: countItems(incoming), misses, theme: incoming.theme };
+    return applyConfigZip(fs.readFileSync(r.filePaths[0]));
   } catch (e) {
     return { success: false, error: '导入失败：' + e.message };
   }
@@ -2418,6 +2460,83 @@ const THEME_KEYS = ['theme', 'appearance', 'cornerRadius', 'opacity', 'title',
  *   .fcpt = 真·主题包（manifest.json + theme.css + assets/，v2.5.0 起的新语义）
  * 旧的 .fcpt 是"方案快照"，新的 .fcpt 是"皮肤本体"，同名会让人装错，
  * 所以旧的那个改名 .fcps —— 语义上它就是"settings preset"。 */
+/* 纯函数：从配置对象构造 .fcps 主题方案字节流 */
+function buildThemeZip(cfg) {
+  const scheme = {};
+  THEME_KEYS.forEach((k) => { if (cfg[k] !== undefined) scheme[k] = cfg[k]; });
+  const bag = {};
+  const bgNote = ['未使用自定义背景图'];
+  if (scheme.background && scheme.background.path && fs.existsSync(scheme.background.path)) {
+    const key = 'assets/background' + (path.extname(scheme.background.path) || '.jpg');
+    try {
+      bag[key] = fs.readFileSync(scheme.background.path);
+      scheme.background.path = key;
+      bgNote[0] = '自定义背景图放在 assets/ 里（背景模糊 ' + (scheme.background.blur || 0) +
+        'px、白色蒙版 ' + (scheme.background.mask || 0) + '%、缩放 ' + (scheme.background.scale || 100) + '%）';
+    } catch (e) { scheme.background.enabled = false; scheme.background.path = ''; }
+  }
+  const THEME_NAMES = {
+    glass: '玻璃', liquidglass: 'liquid glass', md3: 'Material You 3', fluent: 'Fluent', miuix: 'MIUIX',
+    harmony: '鸿蒙', kitty: 'Hello Kitty', dog: '玉桂狗', kuromi: '库洛米',
+    melody: '美乐蒂', sanrio: '三丽鸥',
+    pochacco: '帕恰狗', purin: '布丁狗', NaiWa: '奶蛙', tianyi: '洛天依',
+    ling: '乐正绫', miku: '初音未来', teto: '重音Teto', whale: 'DS鲸鱼娘'
+  };
+  const lines = [];
+  lines.push('FClassPal 主题方案（.fcps）');
+  lines.push('');
+  lines.push('界面风格　' + (THEME_NAMES[scheme.theme] || scheme.theme));
+  lines.push('明暗模式　' + (scheme.appearance === 'auto' ? '跟随系统' : (scheme.appearance === 'dark' ? '黑暗' : '明亮')));
+  if (scheme.cornerRadius) lines.push('窗口圆角　' + scheme.cornerRadius + 'px');
+  if (scheme.opacity !== undefined) lines.push('玻璃透明度　' + Math.round(scheme.opacity * 100) + '%');
+  lines.push('毛玻璃底材　' + (scheme.background && scheme.background.enabled ? '自定义背景图' : '桌面壁纸（实时/静态跟随系统设置）'));
+  if (scheme.background && scheme.background.enabled) lines.push(bgNote[0]);
+  lines.push('图标外观　填充=' + (scheme.iconFit || 'contain') + '，边框=' + (scheme.iconBorder || 'auto') +
+    '，形状=' + (scheme.iconShape || 'theme') + (scheme.iconRadius ? '，圆角=' + scheme.iconRadius + '%' : '') +
+    (scheme.iconMono ? '，统一风格=开' : ''));
+  lines.push('');
+  lines.push('包内文件：manifest.json（包信息）、theme.json（方案参数，JSON 可直接读）、');
+  lines.push('assets/（背景图，如有）、本说明。');
+  lines.push('导入：设置面板「主题方案 → 管理」里导入，或直接导入 .fcps（只改观感，不动快捷方式）。');
+  lines.push('');
+  lines.push('★ 注意区分：本文件 .fcps 是「主题方案」（一组参数），不是「主题包」。');
+  lines.push('  主题包是 .fcpt（内含 theme.css + 素材），要在「主题 → 导入主题包」里装。');
+  const entries = [
+    { name: 'manifest.json', data: JSON.stringify({ kind: 'fcps', app: 'FClassPal', version: 1, appVersion: app.getVersion(), theme: scheme.theme, exportedAt: new Date().toISOString() }, null, 2) },
+    { name: 'theme.json', data: JSON.stringify(scheme, null, 2) }
+  ];
+  for (const k of Object.keys(bag)) entries.push({ name: k, data: bag[k] });
+  entries.push({ name: 'README.txt', data: lines.join('\r\n') });
+  return createZip(entries);
+}
+
+/* 纯函数：解包并把 .fcps 应用到本机配置（只改 THEME_KEYS） */
+function applyThemeZip(buf) {
+  const zip = readZip(buf);
+  const byName = {};
+  zip.forEach((e) => { byName[e.name] = e.data; });
+  let manifest = {};
+  try { manifest = JSON.parse(byName['manifest.json'].toString('utf8')); } catch (e) { }
+  // 装错类型是最常见的手滑：给准确指路，别只说"格式不对"
+  if (manifest.kind === 'fcpt') return { success: false, error: '这是主题包（.fcpt），请到「主题 → 导入主题包」里装' };
+  if (manifest.kind === 'fcpc') return { success: false, error: '这是配置包（.fcpc），请在「配置备份」处导入' };
+  if (manifest.kind && manifest.kind !== 'fcps') return { success: false, error: '这不是主题方案（是 ' + manifest.kind + '）' };
+  if (!byName['theme.json']) return { success: false, error: '包里没有 theme.json，文件可能不完整' };
+  const scheme = JSON.parse(byName['theme.json'].toString('utf8'));
+  const cfg = loadConfig();
+  THEME_KEYS.forEach((k) => { if (scheme[k] !== undefined) cfg[k] = scheme[k]; });
+  if (cfg.background && /^assets\//.test(cfg.background.path || '')) {
+    const data = byName[cfg.background.path];
+    if (data) {
+      const dest = path.join(CONFIG_DIR, 'imported-background-' + packStamp() + path.extname(cfg.background.path || '.jpg'));
+      fs.writeFileSync(dest, data);
+      cfg.background.path = dest;
+    } else { cfg.background.enabled = false; cfg.background.path = ''; }
+  }
+  saveConfig(cfg);
+  return { success: true, theme: cfg.theme };
+}
+
 ipcMain.handle('export-theme', async () => {
   try {
     const cfg = loadConfig();
@@ -2430,52 +2549,7 @@ ipcMain.handle('export-theme', async () => {
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
     const outPath = uniquePath(path.join(r.filePaths[0],
       'FClassPal-主题方案-' + (cfg.theme || 'glass') + '-' + packStamp() + '.fcps'));
-    const scheme = {};
-    THEME_KEYS.forEach((k) => { if (cfg[k] !== undefined) scheme[k] = cfg[k]; });
-    const bag = {};
-    const bgNote = ['未使用自定义背景图'];
-    if (scheme.background && scheme.background.path && fs.existsSync(scheme.background.path)) {
-      const key = 'assets/background' + (path.extname(scheme.background.path) || '.jpg');
-      try {
-        bag[key] = fs.readFileSync(scheme.background.path);
-        scheme.background.path = key;
-        bgNote[0] = '自定义背景图放在 assets/ 里（背景模糊 ' + (scheme.background.blur || 0) +
-          'px、白色蒙版 ' + (scheme.background.mask || 0) + '%、缩放 ' + (scheme.background.scale || 100) + '%）';
-      } catch (e) { scheme.background.enabled = false; scheme.background.path = ''; }
-    }
-    const THEME_NAMES = {
-      glass: '玻璃', liquidglass: 'liquid glass', md3: 'Material You 3', fluent: 'Fluent', miuix: 'MIUIX',
-      harmony: '鸿蒙', kitty: 'Hello Kitty', dog: '玉桂狗', kuromi: '库洛米',
-      melody: '美乐蒂', sanrio: '三丽鸥',
-      pochacco: '帕恰狗', purin: '布丁狗', NaiWa: '奶蛙', tianyi: '洛天依',
-      ling: '乐正绫', miku: '初音未来', teto: '重音Teto', whale: 'DS鲸鱼娘'
-    };
-    const lines = [];
-    lines.push('FClassPal 主题方案（.fcps）');
-    lines.push('');
-    lines.push('界面风格　' + (THEME_NAMES[scheme.theme] || scheme.theme));
-    lines.push('明暗模式　' + (scheme.appearance === 'auto' ? '跟随系统' : (scheme.appearance === 'dark' ? '黑暗' : '明亮')));
-    if (scheme.cornerRadius) lines.push('窗口圆角　' + scheme.cornerRadius + 'px');
-    if (scheme.opacity !== undefined) lines.push('玻璃透明度　' + Math.round(scheme.opacity * 100) + '%');
-    lines.push('毛玻璃底材　' + (scheme.background && scheme.background.enabled ? '自定义背景图' : '桌面壁纸（实时/静态跟随系统设置）'));
-    if (scheme.background && scheme.background.enabled) lines.push(bgNote[0]);
-    lines.push('图标外观　填充=' + (scheme.iconFit || 'contain') + '，边框=' + (scheme.iconBorder || 'auto') +
-      '，形状=' + (scheme.iconShape || 'theme') + (scheme.iconRadius ? '，圆角=' + scheme.iconRadius + '%' : '') +
-      (scheme.iconMono ? '，统一风格=开' : ''));
-    lines.push('');
-    lines.push('包内文件：manifest.json（包信息）、theme.json（方案参数，JSON 可直接读）、');
-    lines.push('assets/（背景图，如有）、本说明。');
-    lines.push('导入：设置面板最下面「主题方案 → 导入」选择本文件即可（只改观感，不动快捷方式）。');
-    lines.push('');
-    lines.push('★ 注意区分：本文件 .fcps 是「主题方案」（一组参数），不是「主题包」。');
-    lines.push('  主题包是 .fcpt（内含 theme.css + 素材），要在「主题 → 导入主题包」里装。');
-    const entries = [
-      { name: 'manifest.json', data: JSON.stringify({ kind: 'fcps', app: 'FClassPal', version: 1, appVersion: app.getVersion(), theme: scheme.theme, exportedAt: new Date().toISOString() }, null, 2) },
-      { name: 'theme.json', data: JSON.stringify(scheme, null, 2) }
-    ];
-    for (const k of Object.keys(bag)) entries.push({ name: k, data: bag[k] });
-    entries.push({ name: 'README.txt', data: lines.join('\r\n') });
-    fs.writeFileSync(outPath, createZip(entries));
+    fs.writeFileSync(outPath, buildThemeZip(cfg));
     return { success: true, path: outPath };
   } catch (e) {
     return { success: false, error: e.message };
@@ -2490,32 +2564,147 @@ ipcMain.handle('import-theme', async () => {
       properties: ['openFile']
     });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
-    const zip = readZip(fs.readFileSync(r.filePaths[0]));
-    const byName = {};
-    zip.forEach((e) => { byName[e.name] = e.data; });
-    let manifest = {};
-    try { manifest = JSON.parse(byName['manifest.json'].toString('utf8')); } catch (e) { }
-    // 装错类型是最常见的手滑：给准确指路，别只说"格式不对"
-    if (manifest.kind === 'fcpt') return { success: false, error: '这是主题包（.fcpt），请到「主题 → 导入主题包」里装' };
-    if (manifest.kind === 'fcpc') return { success: false, error: '这是配置包（.fcpc），请在「配置备份」处导入' };
-    if (manifest.kind && manifest.kind !== 'fcps') return { success: false, error: '这不是主题方案（是 ' + manifest.kind + '）' };
-    if (!byName['theme.json']) return { success: false, error: '包里没有 theme.json，文件可能不完整' };
-    const scheme = JSON.parse(byName['theme.json'].toString('utf8'));
-    const cfg = loadConfig();
-    THEME_KEYS.forEach((k) => { if (scheme[k] !== undefined) cfg[k] = scheme[k]; });
-    if (cfg.background && /^assets\//.test(cfg.background.path || '')) {
-      const data = byName[cfg.background.path];
-      if (data) {
-        const dest = path.join(CONFIG_DIR, 'imported-background-' + packStamp() + path.extname(cfg.background.path || '.jpg'));
-        fs.writeFileSync(dest, data);
-        cfg.background.path = dest;
-      } else { cfg.background.enabled = false; cfg.background.path = ''; }
-    }
-    saveConfig(cfg);
-    return { success: true, theme: cfg.theme };
+    return applyThemeZip(fs.readFileSync(r.filePaths[0]));
   } catch (e) {
     return { success: false, error: '导入失败：' + e.message };
   }
+});
+
+/* ==================== v2.7.0-beta2：配置/主题方案库（.fcpc / .fcps） ====================
+ * 与「布局方案」同构的管理界面：保存当前为 / 应用 / 改名 / 复制 / 删除 / 导入 / 导出。
+ * 方案文件落在 <userData>/packs/<fcpc|fcps>/，只读文件名白名单，杜绝路径穿越。 */
+/* 方案库跟着配置目录走（探针自动落进 _rt/_sandbox/cfg，绝不污染真实用户目录） */
+const PACK_ROOT = path.join(CONFIG_DIR, 'packs');
+function packKind(kind) { return kind === 'fcpc' || kind === 'fcps' ? kind : null; }
+function packDir(kind) { return path.join(PACK_ROOT, kind); }
+function safePackName(name, ext) {
+  let s = String(name || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (!s) s = (ext === 'fcps' ? '主题方案' : '配置方案') + '-' + packStamp();
+  return s + '.' + ext;
+}
+function packFileIn(kind, id) {
+  if (!/^[^\\/:*?"<>|\x00-\x1f]{1,80}\.(fcpc|fcps)$/.test(String(id || ''))) return null;
+  if (path.extname(id).slice(1) !== kind) return null;
+  const p = path.join(packDir(kind), id);
+  return fs.existsSync(p) ? p : null;
+}
+function listPacks(kind) {
+  const d = packDir(kind);
+  if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+  const ext = '.' + kind;
+  return fs.readdirSync(d)
+    .filter((n) => n.endsWith(ext) && !n.startsWith('.'))
+    .map((n) => {
+      let st = {};
+      try { st = fs.statSync(path.join(d, n)); } catch (e) { /* 忽略 */ }
+      return { id: n, name: path.basename(n, ext), size: Number(st.size) || 0, mtime: Number(st.mtimeMs) || 0 };
+    })
+    .sort((a, b) => b.mtime - a.mtime);
+}
+function uniquePackInDir(dir, fileName) {
+  const p = path.join(dir, fileName);
+  if (!fs.existsSync(p)) return { file: p, id: fileName };
+  const ext = path.extname(fileName), base = path.basename(fileName, ext);
+  for (let i = 2; i < 1000; i++) {
+    const q = base + '-' + i + ext;
+    if (!fs.existsSync(path.join(dir, q))) return { file: path.join(dir, q), id: q };
+  }
+  return { file: p, id: fileName };
+}
+
+ipcMain.handle('pack-list', (_e, kind) => {
+  const k = packKind(kind);
+  if (!k) return { success: false, error: '未知方案类型' };
+  return { success: true, supported: true, kind: k, items: listPacks(k) };
+});
+ipcMain.handle('pack-save', (_e, kind, name) => {
+  const k = packKind(kind);
+  if (!k) return { success: false, error: '未知方案类型' };
+  try {
+    const d = packDir(k);
+    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+    const dest = uniquePackInDir(d, safePackName(name, k));
+    const buf = k === 'fcpc' ? buildConfigZip(loadConfig()).buf : buildThemeZip(loadConfig());
+    fs.writeFileSync(dest.file, buf);
+    return { success: true, id: dest.id, name: path.basename(dest.id, '.' + k), items: listPacks(k) };
+  } catch (e) { return { success: false, error: e.message }; }
+});
+ipcMain.handle('pack-apply', (_e, kind, id) => {
+  const k = packKind(kind);
+  if (!k) return { success: false, error: '未知方案类型' };
+  const p = packFileIn(k, id);
+  if (!p) return { success: false, error: '找不到这个方案文件' };
+  try {
+    const buf = fs.readFileSync(p);
+    return k === 'fcpc' ? applyConfigZip(buf) : applyThemeZip(buf);
+  } catch (e) { return { success: false, error: '应用失败：' + e.message }; }
+});
+ipcMain.handle('pack-rename', (_e, kind, id, name) => {
+  const k = packKind(kind);
+  if (!k) return { success: false, error: '未知方案类型' };
+  const p = packFileIn(k, id);
+  if (!p) return { success: false, error: '找不到这个方案文件' };
+  try {
+    const dest = uniquePackInDir(packDir(k), safePackName(name, k));
+    if (dest.id === id) return { success: true, id, items: listPacks(k) };
+    fs.renameSync(p, dest.file);
+    return { success: true, id: dest.id, name: path.basename(dest.id, '.' + k), items: listPacks(k) };
+  } catch (e) { return { success: false, error: e.message }; }
+});
+ipcMain.handle('pack-delete', (_e, kind, id) => {
+  const k = packKind(kind);
+  if (!k) return { success: false, error: '未知方案类型' };
+  const p = packFileIn(k, id);
+  if (!p) return { success: false, error: '找不到这个方案文件' };
+  try { fs.unlinkSync(p); return { success: true, items: listPacks(k) }; }
+  catch (e) { return { success: false, error: e.message }; }
+});
+ipcMain.handle('pack-import', async (_e, kind) => {
+  const k = packKind(kind);
+  if (!k) return { success: false, error: '未知方案类型' };
+  try {
+    const r = await dialog.showOpenDialog(mainWindow, {
+      title: '导入' + (k === 'fcpc' ? '配置方案（.fcpc）' : '主题方案（.fcps）'),
+      filters: [{ name: k === 'fcpc' ? 'FClassPal 配置包' : 'FClassPal 主题方案', extensions: [k] }],
+      properties: ['openFile']
+    });
+    if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
+    const buf = fs.readFileSync(r.filePaths[0]);
+    /* 先验包类型，别把错文件塞进方案库 */
+    if (k === 'fcpc') {
+      const z = readZip(buf), by = {};
+      z.forEach((x) => { by[x.name] = x.data; });
+      let mf = {}; try { mf = JSON.parse(by['manifest.json'].toString('utf8')); } catch (e) { }
+      if ((mf.kind && mf.kind !== 'fcpc') || !by['config.json']) return { success: false, error: '这不是有效的配置包（.fcpc）' };
+    } else {
+      const z = readZip(buf), by = {};
+      z.forEach((x) => { by[x.name] = x.data; });
+      let mf = {}; try { mf = JSON.parse(by['manifest.json'].toString('utf8')); } catch (e) { }
+      if ((mf.kind && mf.kind !== 'fcps') || !by['theme.json']) return { success: false, error: '这不是有效的主题方案（.fcps）' };
+    }
+    const d = packDir(k);
+    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+    const base = safePackName(path.basename(r.filePaths[0], path.extname(r.filePaths[0])) || (k === 'fcpc' ? '配置方案' : '主题方案'), k);
+    const dest = uniquePackInDir(d, base);
+    fs.writeFileSync(dest.file, buf);
+    return { success: true, id: dest.id, items: listPacks(k) };
+  } catch (e) { return { success: false, error: '导入失败：' + e.message }; }
+});
+ipcMain.handle('pack-export', async (_e, kind, id) => {
+  const k = packKind(kind);
+  if (!k) return { success: false, error: '未知方案类型' };
+  const p = packFileIn(k, id);
+  if (!p) return { success: false, error: '找不到这个方案文件' };
+  try {
+    const r = await dialog.showOpenDialog(mainWindow, {
+      title: '选择导出位置', buttonLabel: '导出到这里',
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
+    const out = uniquePath(path.join(r.filePaths[0], id));
+    fs.copyFileSync(p, out);
+    return { success: true, path: out };
+  } catch (e) { return { success: false, error: e.message }; }
 });
 
 /* ==================== 主题包管理（.fcpt，v2.5.0）====================
@@ -3076,47 +3265,72 @@ let updateDownload = null;
 let updateDownloadSeq = 0;
 
 function updateDir() {
-  const dir = path.join(os.tmpdir(), 'FClassPal-updates');
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
+  /* v2.7.0-beta2：调试模式可改更新包下载位置，留空仍用系统临时目录 */
+  let custom = '';
+  try { custom = String(loadConfig().updateDir || '').trim(); } catch (e) { /* 忽略 */ }
+  const dir = custom || path.join(os.tmpdir(), 'FClassPal-updates');
+  try { fs.mkdirSync(dir, { recursive: true }); return dir; }
+  catch (e) {
+    const fallback = path.join(os.tmpdir(), 'FClassPal-updates');
+    fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
 }
 
 function downloadToFile(url, dest, onProgress, redirects) {
   return new Promise((resolve, reject) => {
     let u;
     try { u = new URL(url); } catch (e) { reject(new Error('下载地址无效')); return; }
-    if (u.protocol !== 'https:' || !/^(github\.com|release-assets\.githubusercontent\.com|objects\.githubusercontent\.com)$/i.test(u.hostname)) {
+    /* v2.7.0-beta2：GitHub 资产重定向会在 github.com / *.githubusercontent.com 之间跳转 */
+    if (u.protocol !== 'https:' || !/^(github\.com|([a-z0-9-]+\.)*githubusercontent\.com)$/i.test(u.hostname)) {
       reject(new Error('下载地址不在 GitHub 资产域内')); return;
     }
     let settled = false;
     const done = (err) => { if (!settled) { settled = true; err ? reject(err) : resolve(); } };
-    const request = https.get(u, { headers: { 'User-Agent': 'FClassPal/' + app.getVersion() }, timeout: 20000 }, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        res.resume();
-        if ((redirects || 0) >= 5) { done(new Error('下载重定向次数过多')); return; }
-        downloadToFile(new URL(res.headers.location, u).href, dest, onProgress, (redirects || 0) + 1)
-          .then(() => done(), (e) => done(e));
-        return;
-      }
-      if (res.statusCode !== 200) { res.resume(); done(new Error('下载失败：HTTP ' + res.statusCode)); return; }
-      const total = Number(res.headers['content-length']) || 0;
-      let received = 0, lastSent = 0;
-      const out = fs.createWriteStream(dest);
-      res.on('data', (chunk) => {
-        received += chunk.length;
-        const now = Date.now();
-        if (onProgress && now - lastSent >= 250) {
-          lastSent = now;
-          onProgress({ received, total, percent: total ? Math.min(100, Math.floor(received * 100 / total)) : 0 });
+    const attempt = (ip) => {
+      const request = https.get({
+        host: ip || u.hostname,
+        port: 443,
+        path: u.pathname + u.search,
+        servername: ip ? u.hostname : undefined,
+        headers: { Host: u.hostname, 'User-Agent': 'FClassPal/' + app.getVersion() },
+        timeout: 20000
+      }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          if ((redirects || 0) >= 5) { done(new Error('下载重定向次数过多')); return; }
+          downloadToFile(new URL(res.headers.location, u).href, dest, onProgress, (redirects || 0) + 1)
+            .then(() => done(), (e) => done(e));
+          return;
         }
+        if (res.statusCode !== 200) { res.resume(); done(new Error('下载失败：HTTP ' + res.statusCode)); return; }
+        const total = Number(res.headers['content-length']) || 0;
+        let received = 0, lastSent = 0;
+        const out = fs.createWriteStream(dest);
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          const now = Date.now();
+          if (onProgress && now - lastSent >= 250) {
+            lastSent = now;
+            onProgress({ received, total, percent: total ? Math.min(100, Math.floor(received * 100 / total)) : 0 });
+          }
+        });
+        res.on('error', (e) => { out.destroy(); done(e); });
+        out.on('error', (e) => { res.destroy(); done(e); });
+        out.on('finish', () => done());
+        res.pipe(out);
       });
-      res.on('error', (e) => { out.destroy(); done(e); });
-      out.on('error', (e) => { res.destroy(); done(e); });
-      out.on('finish', () => done());
-      res.pipe(out);
-    });
-    request.on('timeout', () => request.destroy(new Error('下载超时')));
-    request.on('error', done);
+      request.on('timeout', () => request.destroy(new Error('下载超时')));
+      /* ★ 与 githubApi 一样加 DoH over IP 兜底：本机 hosts 把 github 域名钉到
+       * 127.0.0.1 时，API 能通但下载直连必 ECONNREFUSED，这就是"应用内更新用不了"的主因。 */
+      request.on('error', (e) => {
+        const m = String((e && e.message) || '');
+        if (!ip && /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|socket hang up/i.test(m)) {
+          dohResolve(u.hostname).then((resolved) => attempt(resolved), () => done(friendlyNetError(e)));
+        } else done(e);
+      });
+    };
+    attempt(null);
   });
 }
 
@@ -3131,39 +3345,53 @@ ipcMain.handle('update-download', async (e, opts) => {
   const temp = path.join(updateDir(), 'FClassPal-' + token + '.exe');
   updateDownload = { token, running: true, reserving: true };
   try {
-    const raw = opts && typeof opts.apiBase === 'string' ? opts.apiBase.trim() : '';
-    let r;
-    if (raw) {
-      const base = new URL(raw);
-      if (!/^https?:$/.test(base.protocol)) throw new Error('更新服务器地址无效');
-      r = await httpsJson(base.host, base.pathname.replace(/\/+$/, '') +
-        '/repos/' + GITHUB_REPO + '/releases?per_page=30', null, null, 9000);
-    } else {
-      r = await githubApi('/repos/' + GITHUB_REPO + '/releases?per_page=30');
-    }
     const channel = opts && opts.channel === 'pre' ? 'pre' : 'stable';
-    const list = Array.isArray(r) ? r : [r];
-    /* v2.6.9-fix2：与 check-update 同一套解析/比较选最高版本，别再用列表顺序。
-     * GitHub 列表顺序不保证（置顶/编辑会打乱），必须按版本号选，否则会下到旧包。 */
-    const cand = list
-      .filter((x) => x && !x.draft)
-      .map((x) => ({ r: x, v: fcpParseVer(x.tag_name, channel) }))
-      .filter((x) => x.v);
-    cand.sort((a, b) => fcpCmpVer(b.v, a.v));
-    const latest = cand.length ? cand[0].r : null;
-    const asset = updateAsset(latest);
-    if (!latest || !asset || !asset.browser_download_url) return { success: false, error: '最新 release 没有 Windows 安装包' };
-    updateDownload = { token, running: true, reserving: false, file: temp, name: asset.name, url: asset.browser_download_url };
+    let downloadUrl = opts && typeof opts.assetUrl === 'string' ? opts.assetUrl.trim() : '';
+    let expected = String((opts && opts.digest) || '').replace(/^sha256:/i, '').toLowerCase();
+    let assetName = downloadUrl ? path.basename(new URL(downloadUrl).pathname) : '';
+    /* v2.7.0-beta2：弹窗已选定具体 release，直接下它，避免二次拉列表选错版本；
+     * 没传 assetUrl 时仍按版本号选最高（与 check-update 同一套规则）。 */
+    if (!downloadUrl) {
+      const raw = opts && typeof opts.apiBase === 'string' ? opts.apiBase.trim() : '';
+      let r;
+      if (raw) {
+        const base = new URL(raw);
+        if (!/^https?:$/.test(base.protocol)) throw new Error('更新服务器地址无效');
+        r = await httpsJson(base.host, base.pathname.replace(/\/+$/, '') +
+          '/repos/' + GITHUB_REPO + '/releases?per_page=30', null, null, 9000);
+      } else {
+        r = await githubApi('/repos/' + GITHUB_REPO + '/releases?per_page=30');
+      }
+      const list = Array.isArray(r) ? r : [r];
+      const cand = list
+        .filter((x) => x && !x.draft)
+        .filter((x) => channel === 'pre' || !x.prerelease)
+        .map((x) => ({ r: x, v: fcpParseVer(x.tag_name, channel) }))
+        .filter((x) => x.v);
+      cand.sort((a, b) => fcpCmpVer(b.v, a.v));
+      const latest = cand.length ? cand[0].r : null;
+      const asset = updateAsset(latest);
+      if (!latest || !asset || !asset.browser_download_url) return { success: false, error: '最新 release 没有 Windows 安装包' };
+      downloadUrl = asset.browser_download_url;
+      assetName = asset.name;
+      expected = String(asset.digest || '').replace(/^sha256:/i, '').toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(expected)) {
+        const bodyHash = /SHA-256[:：\s]+([a-f0-9]{64})/i.exec(String(latest.body || ''));
+        if (bodyHash) expected = bodyHash[1].toLowerCase();
+      }
+    }
+    updateDownload = { token, running: true, reserving: false, file: temp, name: assetName, url: downloadUrl };
     const sender = e.sender;
-    await downloadToFile(asset.browser_download_url, temp, (p) => {
+    await downloadToFile(downloadUrl, temp, (p) => {
       if (!sender.isDestroyed()) sender.send('update-progress', Object.assign({ token }, p));
     });
-    const expected = String(asset.digest || '').replace(/^sha256:/i, '').toLowerCase();
     const hash = crypto.createHash('sha256').update(fs.readFileSync(temp)).digest('hex');
-    if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('发布资产缺少 SHA-256，已取消安装');
-    if (hash !== expected) throw new Error('下载文件校验失败（SHA-256 不匹配），已取消安装');
-    updateDownload = { token, running: false, file: temp, name: asset.name, sha256: hash };
-    return { success: true, token, name: asset.name, sha256: hash, path: temp };
+    /* 有校验值才强制比对；部分旧 release 资产没有 digest，不能因此卡死应用内更新。 */
+    if (/^[a-f0-9]{64}$/.test(expected) && hash !== expected) {
+      throw new Error('下载文件校验失败（SHA-256 不匹配），已取消安装');
+    }
+    updateDownload = { token, running: false, file: temp, name: assetName, sha256: hash };
+    return { success: true, token, name: assetName, sha256: hash, path: temp, verified: /^[a-f0-9]{64}$/.test(expected) };
   } catch (err) {
     try { if (fs.existsSync(temp)) fs.unlinkSync(temp); } catch (_) { /* 保留异常现场 */ }
     updateDownload = null;
@@ -3529,23 +3757,43 @@ ipcMain.handle('eject-drive-elevated', async (event, letter) => {
  * 写完重启 SeewoServiceAssistant 让 CUSTOM_CONFIG 重新加载。
  * ==========================================================================*/
 const TAKEOVER_REG = 'SOFTWARE\\SeewoServiceCustom';
+/* v2.7.0-beta2：状态读取不再走 reg.exe —— 本机安全策略/希沃过滤驱动可能拒绝
+ * reg.exe 启动，导致注册表其实已写成 1、却读回 enabled=false，开关被误报失败。
+ * 直接调 PowerShell 的 RegistryKey API（普通权限即可读 HKLM），与提权脚本同源。 */
+const TAKEOVER_READ_PS = [
+  "$ErrorActionPreference = 'Continue'",
+  '$parts = @()',
+  "foreach ($view in @('Registry64','Registry32')) {",
+  '  try {',
+  '    $b = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::$view)',
+  "    $k = $b.OpenSubKey('" + TAKEOVER_REG + "')",
+  "    $v = if ($k) { [int]$k.GetValue('hideAssistant', 0) } else { 0 }",
+  '    if ($k) { $k.Close() }; $b.Close()',
+  '    $parts += ("reg" + $view.Substring(8) + "=" + $v)',
+  '  } catch { $parts += ("reg" + $view.Substring(8) + "=ERR") }',
+  '}',
+  '$parts -join " / "'
+].join('\n');
 
 function readTakeoverStatus() {
   if (process.platform !== 'win32') {
     return { supported: false, enabled: false, detail: '仅 Windows 支持' };
   }
+  let out = '';
+  try {
+    out = execFileSync('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', TAKEOVER_READ_PS],
+      { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+  } catch (e) {
+    return { supported: true, enabled: false, detail: '读取失败：' + String(e && e.message || e) };
+  }
   const parts = [];
   let enabled = false;
   [64, 32].forEach((bits) => {
-    try {
-      const out = execFileSync('reg.exe',
-        ['query', 'HKLM\\' + TAKEOVER_REG, '/v', 'hideAssistant', '/reg:' + bits],
-        { encoding: 'utf8', windowsHide: true, timeout: 5000 });
-      const m = /hideAssistant\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(out);
-      const n = m ? parseInt(m[1], 16) : 0;
-      if (n) enabled = true;
-      parts.push('reg' + bits + '=' + n);
-    } catch (e) { parts.push('reg' + bits + '=未设置'); }
+    const m = new RegExp('reg' + bits + '=(-?\\d+)').exec(out);
+    const n = m ? parseInt(m[1], 10) : 0;
+    if (n > 0) enabled = true;
+    parts.push('reg' + bits + '=' + (m ? n : '未设置'));
   });
   return { supported: true, enabled, detail: parts.join(' / ') };
 }
@@ -3617,20 +3865,22 @@ ipcMain.handle('takeover-set', async (_event, want) => {
   try { fs.unlinkSync(outFile); } catch (e) { /* 忽略 */ }
 
   const errText = ((r.stderr || '') + ' ' + (r.stdout || '')).trim();
+  /* ★ 以注册表实际值为唯一判定依据：哪怕提权输出日志没写出来，只要值对了就是成功，
+   * 不再出现「明明接管成功却提示失败」。 */
+  const state = readTakeoverStatus();
+  if (state.enabled === on) {
+    return { success: true, enabled: on, detail: outText.slice(0, 300) || state.detail };
+  }
   if (/canceled by the user|用户已取消|操作已被用户取消|The operation was canceled/i.test(errText) || !outText) {
     return {
       success: false,
       error: '已取消管理员授权，或提权失败（需要管理员权限写 HKLM 注册表）',
-      detail: errText.slice(0, 200)
+      detail: errText.slice(0, 200) || state.detail
     };
   }
-  const state = readTakeoverStatus();
-  if (state.enabled !== on) {
-    return {
-      success: false,
-      error: '注册表未按预期写入，请检查希沃管家的保护程序',
-      detail: outText.slice(0, 300)
-    };
-  }
-  return { success: true, enabled: on, detail: outText.slice(0, 300) };
+  return {
+    success: false,
+    error: '注册表未按预期写入，请检查希沃管家的保护程序',
+    detail: outText.slice(0, 300) + ' / ' + state.detail
+  };
 });
