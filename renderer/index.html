@@ -378,12 +378,19 @@
           <button id="btnLayoutReset" class="text-btn" type="button">恢复默认</button>
         </div>
       </div>
-      <!-- v2.7.0-beta1：CI 联动占位，功能尚未开放 -->
-      <div class="row toggle" id="rowCiLink">
-        <span>CI 联动</span>
-        <input type="checkbox" id="setCiLink" />
+        </div>
       </div>
-      <p class="row-hint" id="ciLinkHint">开启后提供本地控制接口，供 ClassIsland 插件联动切换方案、主题与窗口状态</p>
+      <div class="set-group is-open" data-group="func-ci">
+        <button type="button" class="set-group-head" aria-expanded="true">
+          <span>CI 联动（ClassIsland）</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
+          <div class="row toggle" id="rowCiLink">
+            <span>CI 联动</span>
+            <input type="checkbox" id="setCiLink" />
+          </div>
+          <p class="row-hint" id="ciLinkHint">开启后提供本地控制接口，供 ClassIsland 插件联动切换方案、主题与窗口状态</p>
         </div>
       </div>
       <div class="set-group" data-group="func-fcpc">
@@ -504,13 +511,10 @@
         </label>
         <div class="wear-devices" id="lanPeers"></div>
       </div>
-        </section>
-
-        </div>
       </div>
-        </section>
+    </section>
 
-        <section class="psec hidden" id="secPersonal">
+    <section class="psec hidden" id="secPersonal">
           <h4 class="psec-title">个性化</h4>
       <div class="set-group is-open" data-group="pers-fcps">
         <button type="button" class="set-group-head" aria-expanded="true">
@@ -849,13 +853,10 @@
         <input type="checkbox" id="setDailyTheme" />
       </label>
       <p class="row-hint">开启后每次启动按日期挑一套主题，同一天内保持不变；手动换主题会覆盖当天结果</p>
-        </section>
-
-        </div>
       </div>
-        </section>
+    </section>
 
-        <section class="psec hidden" id="secAbout">
+    <section class="psec hidden" id="secAbout">
           <h4 class="psec-title">关于</h4>
       <div class="set-group is-open" data-group="about-info">
         <button type="button" class="set-group-head" aria-expanded="true">
@@ -917,7 +918,7 @@
           <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
         </button>
         <div class="set-group-body">
-      <p class="row-hint">ClassIsland 自动化联动接口见「功能 → 基础与布局 → CI 联动」</p>
+      <p class="row-hint">ClassIsland 自动化联动接口见「功能 → CI 联动」</p>
         </div>
       </div>
       <!-- 调试模式（v2.6.2）：长按版本号 1.2 秒解锁，默认隐藏。

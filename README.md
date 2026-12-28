@@ -73,21 +73,20 @@
 
 ## CI 联动（ClassIsland 插件接口）
 
-设置 → 功能 → 局域网与联动 → **CI 联动** 打开后，FClassPal 在本机 `127.0.0.1:47820`
+设置 → 功能 → **CI 联动** 打开后，FClassPal 在本机 `127.0.0.1:47820`
 （被占用就顺延，实际端口见设置页）起一个只监听回环地址的 HTTP 接口，供 [ClassIsland](https://docs.classisland.tech/) 的
-自动化在中控时联动。开关下方会直接显示**接口地址**与**令牌**，插件里填这两个值即可。
+自动化在中控时联动。开关下方会直接显示**接口地址**，插件里只填这个地址即可（**免令牌**）。
 完整的对接说明（含 C# 示例与命令行自测）见 [docs/CI-LINK.md](docs/CI-LINK.md)。
 
-| 接口 | 令牌 | 作用 |
+| 接口 | 说明 | 作用 |
 |---|---|---|
-| `GET /fcp/ping` | 不需要 | 探测是否在线：`{ ok, app, version }` |
-| `GET /fcp/actions` | 需要 | 列出全部动作与参数（做插件设置界面时读它） |
-| `GET /fcp/state` | 需要 | 当前状态快照（主题、布局方案、`.fcpc`/`.fcps`、透明度、模糊度、窗口模式） |
-| `POST /fcp/command` | 需要 | 执行指令：`{ "action": "layout.use", "name": "方案2" }` |
-| `POST /fcp/action` | 需要 | ClassIsland 插件默认协议：`fcp.apply` 一次改多项（方案/主题/透明度/显隐/布局/锁定/尺寸），逐项 `set` 旧协议也认 |
+| `GET /fcp/ping` | — | 探测是否在线：`{ ok, app, version }` |
+| `GET /fcp/actions` | — | 列出全部动作与参数（做插件设置界面时读它） |
+| `GET /fcp/state` | — | 当前状态快照（主题、布局方案、`.fcpc`/`.fcps`、透明度、模糊度、窗口模式） |
+| `POST /fcp/command` | — | 执行指令：`{ "action": "layout.use", "name": "方案2" }` |
+| `POST /fcp/action` | — | ClassIsland 插件默认协议：`fcp.apply` 一次改多项（方案/主题/透明度/显隐/布局/锁定/尺寸），逐项 `set` 旧协议也认 |
 
-令牌三种带法任选：请求头 `X-FCP-Token: <token>`、`Authorization: Bearer <token>`、
-或 `?token=<token>` / 请求体里的 `token` 字段。
+**没有鉴权**：只监听 `127.0.0.1`，主进程免令牌放行（带 `X-FCP-Token` 头也不报错，直接忽略）。
 
 可用动作：
 

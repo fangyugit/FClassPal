@@ -3490,8 +3490,8 @@ if (API.onWindowModeChanged) {
 }
 
 /* ---------- CI 联动开关（v2.7.0-beta3）----------
- * 打开后主进程在 127.0.0.1 上起控制接口，把地址与令牌显示在下面这行小字里，
- * 插件（ClassIsland）里填这两个值就能调。关掉立刻停服务。 */
+ * 打开后主进程在 127.0.0.1 上起控制接口，把地址显示在下面这行小字里，
+ * 插件（ClassIsland）里只填这个地址就能调（本机免令牌）。关掉立刻停服务。 */
 let lastCiStatus = null;
 function syncCiLinkHint() {
   const hint = $('ciLinkHint');
@@ -3501,7 +3501,8 @@ function syncCiLinkHint() {
     hint.textContent = '开启后提供本地控制接口，供 ClassIsland 插件联动切换方案、主题与窗口状态';
     return;
   }
-  hint.textContent = '接口 ' + lastCiStatus.url + '　令牌 ' + (lastCiStatus.token || '') +
+  /* 免令牌：只监听本机回环，插件里只填地址就行 */
+  hint.textContent = '接口 ' + lastCiStatus.url + '　免令牌（只监听本机）' +
     (lastCiStatus.running ? '' : '（接口未启动，可能端口被占用）');
 }
 function syncCiLink() {
@@ -3526,7 +3527,7 @@ if ($('setCiLink')) $('setCiLink').addEventListener('change', async (e) => {
   if (cb) cb.checked = !!config.ciLink;
   syncCiLinkHint();
   API.saveConfig(config);
-  if (want && config.ciLink) toast('CI 联动已开启，接口地址与令牌见下方小字');
+  if (want && config.ciLink) toast('CI 联动已开启，接口地址见下方小字');
   else if (want) toast('CI 联动开启失败：本地接口没起来（端口被占用？）');
   else toast('CI 联动已关闭');
 });

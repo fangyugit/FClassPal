@@ -1,15 +1,15 @@
 # CI 联动接口（ClassIsland 插件对接说明）
 
-FClassPal 2.7.0-beta3 起，设置 → 功能 → 局域网与联动 → **CI 联动** 打开后，会在
-本机回环地址上起一个带令牌的 HTTP 控制接口，供 [ClassIsland](https://docs.classisland.tech/)
+FClassPal 2.7.0-beta3 起，设置 → 功能 → **CI 联动** 打开后，会在
+本机回环地址上起一个 HTTP 控制接口（**免令牌**），供 [ClassIsland](https://docs.classisland.tech/)
 插件（[插件开发文档](https://docs.classisland.tech/dev/plugins/create-project.html#插件清单文件)）
 在自动化里调用。
 
 - 只监听 `127.0.0.1`，不监听局域网、不对外开放，关掉开关即停。
 - 端口优先用 `47820`（**就是 ClassIsland 插件里默认填的那个地址**，局域网服务没开时
   插件不用改设置即可连上），被占用就顺延 `47821…` / `23114…`；实际值以设置页显示为准。
-- 令牌（32 位十六进制）随开关生成，存在配置文件里，**设置页开关下面那行小字里能看到**：
-  `接口 http://127.0.0.1:47820/fcp　令牌 xxxx`。插件设置里填这个地址 + 这串令牌即可。
+- **不需要令牌**：只监听 `127.0.0.1`，本机任何程序直接调即可，插件里只填上面这个地址。
+  设置页开关下面那行小字会显示实际接口地址：`接口 http://127.0.0.1:47820/fcp　免令牌`。
 
 ## 两套协议都支持
 
@@ -23,19 +23,14 @@ FClassPal 2.7.0-beta3 起，设置 → 功能 → 局域网与联动 → **CI �
 
 ## 鉴权
 
-三种带法任选其一，其余接口除 `/fcp/ping` 外都要令牌：
-
-| 位置 | 写法 |
-|---|---|
-| 请求头 | `X-FCP-Token: <token>` |
-| Authorization | `Authorization: Bearer <token>` |
-| 查询串 / 请求体 | `?token=<token>` 或 JSON 里 `"token": "<token>"` |
+**没有鉴权**（用户要求）：接口只绑 `127.0.0.1`，带不带 `X-FCP-Token` / `Authorization`
+头都无所谓，请求体里的 `token` 字段也会被忽略。
 
 ## 接口
 
 | 方法 | 路径 | 作用 | 返回 |
 |---|---|---|---|
-| GET | `/fcp/ping` | 免令牌存活探测 | `{ "ok": true, "app": "FClassPal", "version": "2.7.0-beta3", "ci": true }` |
+| GET | `/fcp/ping` | 存活探测 | `{ "ok": true, "app": "FClassPal", "version": "2.7.0-beta3", "ci": true }` |
 | GET | `/fcp/actions` | 列出全部动作与参数（做插件设置界面时读它） | `{ "ok": true, "actions": [ … ] }` |
 | GET | `/fcp/state` | 当前状态快照 | 见下 |
 | POST | `/fcp/command` | 执行一条指令，body = `{ "action": "...", 其它参数 }` | `{ "ok": true, "result": … }` 或 `{ "ok": false, "error": "…" }` |
@@ -123,7 +118,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 
 var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:47820") };
-http.DefaultRequestHeaders.Add("X-FCP-Token", "<设置页里那串令牌>");
 
 // 上课 → 方案2 + 希沃桌面助手主题 + 透明度 0.75
 await http.PostAsJsonAsync("/fcp/command", new { action = "layout.use", name = "方案2" });
@@ -143,8 +137,8 @@ bool ok = json.GetProperty("ok").GetBoolean();
 
 ```bash
 curl http://127.0.0.1:47820/fcp/ping
-curl -H "X-FCP-Token: <token>" http://127.0.0.1:47820/fcp/state
-curl -H "X-FCP-Token: <token>" -H "Content-Type: application/json" \
+curl http://127.0.0.1:47820/fcp/state
+curl -H "Content-Type: application/json" \
      -d '{"action":"opacity.set","value":0.8}' http://127.0.0.1:47820/fcp/command
 ```
 

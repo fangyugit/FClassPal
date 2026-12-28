@@ -1948,6 +1948,7 @@ const checks = [
     pre.includes("onCiCommand:") && pre.includes("ciReply:") &&
     pre.includes("ciStatus: () => ipcRenderer.invoke('ci-status')") &&
     /* ClassIsland 插件默认协议：POST /fcp/action + fcp.apply（顶层平铺 + args 嵌套） */
+    !/if \\(given !== token\\)/.test(main) && !main.includes('令牌无效') &&
     main.includes("p === '/fcp/action'") && main.includes('async function ciApply(payload)') &&
     main.includes('async function ciLegacySet(payload)') &&
     main.includes("case 'fcp.apply':") && main.includes('const CI_PORT_PREFER = [47820, 23114]') &&
@@ -2065,9 +2066,24 @@ const checks = [
     app.includes("$('btnImportSeewoWidgets')")],
   ['v2.7.0-beta3: 设置界面重构 —— 左 3 Tab + 右侧折叠分组（默认只展开第一组）',
     html.includes('id="secFunction"') && html.includes('id="secPersonal"') && html.includes('id="secAbout"') &&
-    (html.match(/class="set-group(?: is-open)?"/g) || []).length === 14 &&
-    (html.match(/class="set-group is-open"/g) || []).length === 4 &&
-    (html.match(/class="set-group-head"/g) || []).length === 14 &&
+    (html.match(/class="set-group(?: is-open)?"/g) || []).length === 15 &&
+    (html.match(/class="set-group is-open"/g) || []).length === 5 &&
+    (html.match(/class="set-group-head"/g) || []).length === 15 &&
+    /* 三个 section 必须是 #panelBody 的兄弟：中间那段只许有一个 </section> 且落在段尾。
+     * （beta3 首版就是这里多写了一层闭合，secPersonal/secAbout 被挤到 settingsPanel
+     *   外面，切 Tab 整块乱掉、还要把 CI 联动一并吞掉 —— 这条就此常驻兜底。） */
+    (function () {
+      const cut = (a, b) => html.slice(html.indexOf(a), html.indexOf(b));
+      const seg1 = cut('id="secFunction"', 'id="secPersonal"');
+      const seg2 = cut('id="secPersonal"', 'id="secAbout"');
+      const seg3 = cut('id="secAbout"', 'id="itemModal"');
+      const one = (seg) => (seg.match(/<\/section>/g) || []).length === 1;
+      /* 段尾允许紧跟下一个 <section 的开标签（切到 id="..." 处会把它截断） */
+      const tailToSection = (seg) => /<\/section>\s*<section[^>]*$/.test(seg);
+      return seg1 && seg2 && seg3 && one(seg1) && one(seg2) && one(seg3) &&
+        tailToSection(seg1) && tailToSection(seg2) &&
+        /<\/section>\s*<\/div>\s*<\/div>\s*<\/div>/.test(seg3);
+    })() &&
     html.includes('class="set-group-head"') && html.includes('aria-expanded="false"') &&
     html.includes('set-group-arrow') &&
     css.includes('.set-group.is-open .set-group-body { display: block; }') &&

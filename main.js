@@ -60,7 +60,7 @@ const DEFAULT_CONFIG = {
   // saveBounds 不再回写 width/height/x/y，免得全屏矩形把悬浮窗尺寸覆盖掉。
   windowMode: 'float',
   floatBounds: null,
-  // v2.7.0-beta3：CI 联动——本机 127.0.0.1 上开一个带令牌的 HTTP 控制接口，
+  // v2.7.0-beta3：CI 联动——本机 127.0.0.1 上开一个 HTTP 控制接口（免令牌），
   // 供 ClassIsland 插件在自动化里切换方案/主题/透明度/显隐窗口等（见文件末尾）。
   ciLink: false,
   ciToken: '',
@@ -4133,22 +4133,19 @@ ipcMain.handle('get-window-mode', () => (loadConfig().windowMode === 'full' ? 'f
 /* ======================================================================
  * v2.7.0-beta3：CI 联动（ClassIsland 插件的本机控制接口）
  * --------------------------------------------------------------------
- * 在 127.0.0.1 上起一个只监听回环地址的 HTTP 接口，用一次性生成的 token
- * 鉴权，不监听局域网。插件侧（C# / .NET）用普通 HttpClient 即可调用：
+ * 在 127.0.0.1 上起一个只监听回环地址的 HTTP 接口，不监听局域网。
+ * v2.7.0-beta3-fix：免令牌（用户明确要求「CI 联动不需要令牌」），插件里只填地址。
+ * 插件侧（C# / .NET）用普通 HttpClient 即可调用：
  *
  *   GET  /fcp/ping      免令牌 —— 探测 FClassPal 是否在线：{ ok, app, version }
+ *   （v2.7.0-beta3-fix：全部端点免令牌，只监听本机回环 127.0.0.1）
  *   GET  /fcp/actions   列出全部可用动作与参数（插件做设置界面时读它）
  *   GET  /fcp/state     当前状态快照（主题 / 布局方案 / 方案文件 / 透明度…）
  *   POST /fcp/command   执行一条指令：{ "action": "layout.use", "name": "方案2" }
  *
- * 令牌三种带法（任选其一）：
- *   X-FCP-Token: <token>
- *   Authorization: Bearer <token>
- *   ?token=<token>  或  请求体里的 "token" 字段
- *
- * 端口默认 23114（config.ciPort 可改，被占用时自动往后试 10 个）；
- * 令牌存在 config.ciToken，设置页「CI 联动」打开后会把地址与令牌显示出来，
- * 插件里填这两个值即可。窗口显隐与窗口模式在主进程直接执行（渲染层忙也能用），
+ * 端口优先 47820，被占用就顺延（config.ciPort 记实际端口）；
+ * 设置页「CI 联动」打开后会把地址显示出来，插件里填这个地址即可。
+ * 窗口显隐与窗口模式在主进程直接执行（渲染层忙也能用），
  * 其余动作（切方案 / 切主题 / 调透明度 / 改设置）转发给渲染层执行并回传结果。
  * ==================================================================== */
 const CI_LOOPBACK = '127.0.0.1';
@@ -4394,11 +4391,8 @@ function ciStart() {
     }
     const bodyObj = req.method === 'POST' ? await ciReadBody(req) : {};
     if (bodyObj === null) { send(400, { ok: false, error: '请求体不是合法 JSON' }); return; }
-    const hdr = String((req.headers['x-fcp-token'] || '') + '').trim();
-    const auth = String((req.headers['authorization'] || '') + '').trim();
-    const given = hdr || (auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '') ||
-      String(u.searchParams.get('token') || (bodyObj && bodyObj.token) || '');
-    if (given !== token) { send(401, { ok: false, error: '令牌无效（设置 → 功能 → CI 联动 里可以看到令牌）' }); return; }
+    /* 免令牌（用户明确要求）：只监听 127.0.0.1，插件里只填地址就行。
+     * 老版本插件若还带着 X-FCP-Token / Authorization / ?token 也照收，不校验。 */
     if (p === '/fcp/actions') { send(200, { ok: true, actions: CI_ACTIONS }); return; }
     if (p === '/fcp/state') {
       const r = await ciRun('state.get', {});
