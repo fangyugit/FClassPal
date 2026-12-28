@@ -1,6 +1,6 @@
 # CI 联动接口（ClassIsland 插件对接说明）
 
-FClassPal 2.7.0-beta3 起，设置 → 功能 → **CI 联动** 打开后，会在
+FClassPal 2.7.0-beta3 起，设置 → 功能 → 局域网与联动 → **CI 联动** 打开后，会在
 本机回环地址上起一个 HTTP 控制接口（**免令牌**），供 [ClassIsland](https://docs.classisland.tech/)
 插件（[插件开发文档](https://docs.classisland.tech/dev/plugins/create-project.html#插件清单文件)）
 在自动化里调用。
@@ -30,7 +30,7 @@ FClassPal 2.7.0-beta3 起，设置 → 功能 → **CI 联动** 打开后，会�
 
 | 方法 | 路径 | 作用 | 返回 |
 |---|---|---|---|
-| GET | `/fcp/ping` | 存活探测 | `{ "ok": true, "app": "FClassPal", "version": "2.7.0-beta3-3", "ci": true }` |
+| GET | `/fcp/ping` | 存活探测 | `{ "ok": true, "app": "FClassPal", "version": "2.7.0-beta4", "ci": true }` |
 | GET | `/fcp/actions` | 列出全部动作与参数（做插件设置界面时读它） | `{ "ok": true, "actions": [ … ] }` |
 | GET | `/fcp/state` | 当前状态快照 | 见下 |
 | POST | `/fcp/command` | 执行一条指令，body = `{ "action": "...", 其它参数 }` | `{ "ok": true, "result": … }` 或 `{ "ok": false, "error": "…" }` |

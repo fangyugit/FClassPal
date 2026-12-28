@@ -382,19 +382,6 @@
       </div>
         </div>
       </div>
-      <div class="set-group is-open" data-group="func-ci">
-        <button type="button" class="set-group-head" aria-expanded="true">
-          <span>CI 联动（ClassIsland）</span>
-          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
-        </button>
-        <div class="set-group-body">
-          <div class="row toggle" id="rowCiLink">
-            <span>CI 联动</span>
-            <input type="checkbox" id="setCiLink" />
-          </div>
-          <p class="row-hint" id="ciLinkHint">开启后提供本地控制接口，供 ClassIsland 插件联动切换方案、主题与窗口状态</p>
-        </div>
-      </div>
       <div class="set-group" data-group="func-fcpc">
         <button type="button" class="set-group-head" aria-expanded="false">
           <span>功能配置方案（.fcpc）</span>
@@ -512,6 +499,21 @@
           <button id="btnLanPair" class="text-btn" type="button">配对</button>
         </label>
         <div class="wear-devices" id="lanPeers"></div>
+      </div>
+      <!-- v2.7.0-beta4：CI 联动从「功能」的独立一组搬进「局域网与联动」——
+           联动都归这一块，用户找"联动"不用在两个分组之间来回看。
+           行/开关/说明的 id 一律没改（app.js 与守卫脚本都按 id 找）。 -->
+      <div class="wear-box" id="ciBox">
+        <div class="wear-head">
+          <svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>
+          <span>CI 联动（ClassIsland）</span>
+        </div>
+        <div class="row toggle" id="rowCiLink">
+          <span>CI 联动</span>
+          <input type="checkbox" id="setCiLink" />
+        </div>
+        <p class="row-hint" id="ciLinkHint">开启后提供本地控制接口，供 ClassIsland 插件联动切换方案、主题与窗口状态</p>
+      </div>
       </div>
       </div>
     </section>
@@ -922,7 +924,7 @@
           <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
         </button>
         <div class="set-group-body">
-      <p class="row-hint">ClassIsland 自动化联动接口见「功能 → CI 联动」</p>
+      <p class="row-hint">ClassIsland 自动化联动接口见「功能 → 局域网与联动 → CI 联动」</p>
         </div>
       </div>
       <!-- 调试模式（v2.6.2）：长按版本号 1.2 秒解锁，默认隐藏。

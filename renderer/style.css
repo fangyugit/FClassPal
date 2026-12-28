@@ -214,6 +214,10 @@ body.lg-ready .glass-warp {
   z-index: -1;          /* 必须比 .glass-warp 的 z-index:0 低 */
   pointer-events: none;
   border-radius: inherit;
+  /* v2.7.0-beta4：拖动时壁纸靠 transform 平移（见 app.js repositionWallpaper），
+   * 常驻 will-change 让它一开始就是合成层 —— 不等到按下那一刻才临时提升，
+   * 否则抬手/落手各来一次图层提升，肉眼看就是一顿。 */
+  will-change: transform;
   background:
     radial-gradient(640px 480px at 18% 22%,
       rgba(96, 130, 255, 0.62) 0%, rgba(96, 130, 255, 0) 60%),
@@ -3702,6 +3706,25 @@ body > .tselect-pop { position: fixed; }
 .panel-body { overscroll-behavior: contain; }
 .psec { scroll-margin-top: 4px; }
 .psec + .psec { margin-top: 4px; }
+/* v2.7.0-beta4：左侧栏换页时给新页面一记"淡入 + 轻微上/下滑"，
+ * 按目标 Tab 在 rail 上的位置定方向（往下切就从下面滑上来），
+ * 页是瞬切的，现在至少有个"翻过去"的过渡，不再硬邦邦一帧换掉。
+ * 位移只有 10px、时长 0.24s：触屏上不糊、不拖沓。 */
+@keyframes psecInDown {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes psecInUp {
+  from { opacity: 0; transform: translate3d(0, -10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.psec.psec-enter-down { animation: psecInDown 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.psec.psec-enter-up { animation: psecInUp 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .psec.psec-enter-down, .psec.psec-enter-up { animation: none; }
+  .set-group-body, .set-group.is-open .set-group-body { transition: none; }
+  .set-group-arrow { transition: none; }
+}
 .psec-title {
   margin: 10px 0 2px;
   padding-bottom: 5px;
@@ -5310,8 +5333,31 @@ body.theme-seewoassistant .set-group { background: rgba(255, 255, 255, 0.06); bo
   transform: rotate(-90deg);
 }
 .set-group.is-open .set-group-arrow { transform: rotate(0deg); }
-.set-group-body { display: none; padding: 4px 12px 12px; }
-.set-group.is-open .set-group-body { display: block; }
+.set-group-body {
+  /* v2.7.0-beta4：折叠改成"滑出来"——grid-template-rows 0fr→1fr 过渡，
+   * 内容多高都能准确展开到位（display:none 是瞬切，没有中间态）。
+   * body 里套的那层 .set-group-inner 是这条动画的硬要求：grid 的每个子元素
+   * 会各自占一行，只有"单一子项"才能整体被压成 0 高。由 app.js 的
+   * bindPanelRail() 启动时给每个分组套上。 */
+  display: grid;
+  grid-template-rows: 0fr;
+  padding: 0 12px;
+  opacity: 0;
+  visibility: hidden;              /* 收起时不可聚焦，键盘别掉进看不见的开关上 */
+  transition: grid-template-rows 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
+              padding 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
+              opacity 0.18s ease, visibility 0s linear 0.26s;
+}
+.set-group.is-open .set-group-body {
+  grid-template-rows: 1fr;
+  padding: 4px 12px 12px;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
+              padding 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
+              opacity 0.2s ease 0.04s, visibility 0s linear 0s;
+}
+.set-group-inner { min-height: 0; overflow: hidden; }
 .set-group .row-hint { margin: 2px 0 8px; }
 .bg-detail { display: none; }
 .bg-detail.is-open { display: block; }

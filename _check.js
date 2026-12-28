@@ -2068,9 +2068,10 @@ const checks = [
     app.includes("$('btnImportSeewoWidgets')")],
   ['v2.7.0-beta3: 设置界面重构 —— 左 3 Tab + 右侧折叠分组（默认只展开第一组）',
     html.includes('id="secFunction"') && html.includes('id="secPersonal"') && html.includes('id="secAbout"') &&
-    (html.match(/class="set-group(?: is-open)?"/g) || []).length === 15 &&
-    (html.match(/class="set-group is-open"/g) || []).length === 5 &&
-    (html.match(/class="set-group-head"/g) || []).length === 15 &&
+    /* v2.7.0-beta4：CI 联动并入「局域网与联动」后少了一组（15→14），默认展开 5→4 */
+    (html.match(/class="set-group(?: is-open)?"/g) || []).length === 14 &&
+    (html.match(/class="set-group is-open"/g) || []).length === 4 &&
+    (html.match(/class="set-group-head"/g) || []).length === 14 &&
     /* 三个 section 必须是 #panelBody 的兄弟：中间那段只许有一个 </section> 且落在段尾。
      * （beta3 首版就是这里多写了一层闭合，secPersonal/secAbout 被挤到 settingsPanel
      *   外面，切 Tab 整块乱掉、还要把 CI 联动一并吞掉 —— 这条就此常驻兜底。） */
@@ -2088,7 +2089,12 @@ const checks = [
     })() &&
     html.includes('class="set-group-head"') && html.includes('aria-expanded="false"') &&
     html.includes('set-group-arrow') &&
-    css.includes('.set-group.is-open .set-group-body { display: block; }') &&
+    /* v2.7.0-beta4：折叠从 display:none 瞬切改成 grid 0fr→1fr 过渡（内容多高都到位） */
+    css.includes('.set-group.is-open .set-group-body {') &&
+    /\.set-group-body \{[\s\S]{0,400}?grid-template-rows: 0fr;/.test(css) &&
+    /\.set-group\.is-open \.set-group-body \{[\s\S]{0,200}?grid-template-rows: 1fr;/.test(css) &&
+    css.includes('.set-group-inner { min-height: 0; overflow: hidden; }') &&
+    app.includes("inner.className = 'set-group-inner'") &&
     css.includes('.set-group-arrow {') &&
     app.includes('function bindPanelRail()') &&
     /\.set-group-head/.test(app) && app.includes('is-open') &&
@@ -2164,6 +2170,47 @@ const checks = [
     !css.includes('body.theme-seewowidgets .panel {') &&
     app.includes("seewowidgets: '#1D70F2'") &&
     /id: 'seewowidgets', name: '希沃桌面助手', accent: '#1D70F2'/.test(fs.readFileSync('themes.js', 'utf8'))],
+  ['v2.7.0-beta4: U 盘弹出五层合并进一次 PowerShell（省掉 4 次冷启动 + Add-Type 编译）',
+    main.includes('function buildQuickEjectScript(') &&
+    main.includes('function buildVolEjectFn(') &&
+    /* 五层都还在这一个脚本里，顺序不乱 */
+    /buildQuickEjectScript[\s\S]{0,1400}?InvokeCmEject \$l/.test(main) &&
+    /buildQuickEjectScript[\s\S]{0,2600}?VolEject\]::Run\(\$l\)/.test(main) &&
+    main.includes("DONE SHELL") && main.includes("DONE WMI") && main.includes("DONE MOUNTVOL") &&
+    main.includes("Write-Output 'DONE NONE'") &&
+    /* 主流程只起这一个进程；失败原因仍从 CM= / VOL= 两行解析（码表沿用） */
+    main.includes("buildQuickEjectScript(l)), 45000") &&
+    main.includes("const cmLine =") && main.includes("VETO_HINTS[vt]") &&
+    /if \(occupiedBusy\) \{/.test(main) && main.includes('buildOccupantsScript(l)')],
+  ['v2.7.0-beta4: 触摸拖动不再"暂停即收尾"（软结束只停位移，会话留着等真松手）',
+    app.includes('const DRAG_RESUME_WINDOW = 900;') &&
+    app.includes('const pauseDrag = () => {') && app.includes('const resumeDrag = (e) => {') &&
+    /softEndDrag[\s\S]{0,400}?pauseDrag\(\)/.test(app) &&
+    app.includes('if (!dragPausedId || e.pointerId !== dragPausedId) return;') &&
+    app.includes('if (dragSession <= 0) beginMoveSession(null);')],
+  ['v2.7.0-beta4: 拖动时壁纸改走合成层平移（不再逐帧重绘整张整屏壁纸）',
+    app.includes("env.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0)'") &&
+    app.includes("env.style.backgroundPosition = '0px 0px';") &&
+    app.includes("if (document.body.classList.contains('realtime')) {") &&
+    css.includes('will-change: transform;')],
+  ['v2.7.0-beta4: 设置界面展开/换页都有动画（折叠 grid 过渡 + 左栏换页淡入滑动 + 尊重减少动效）',
+    /* 折叠：grid-template-rows 0fr→1fr（上面那条同源断言也核了），body 必须有 .set-group-inner 单子项 */
+    app.includes("body.querySelectorAll('.set-group > .set-group-body')") &&
+    css.includes('.set-group-arrow {') && /transition: transform 0\.2s/.test(css) &&
+    /* 左栏换页：按 rail 位置定方向（往下切从下面滑上来，往上切反过来） */
+    css.includes('@keyframes psecInDown') && css.includes('@keyframes psecInUp') &&
+    css.includes('.psec.psec-enter-down { animation: psecInDown') &&
+    css.includes('.psec.psec-enter-up { animation: psecInUp') &&
+    app.includes("s.classList.add(to >= from ? 'psec-enter-down' : 'psec-enter-up')") &&
+    app.includes("showTab(b.dataset.sec, true)") && app.includes('void s.offsetWidth;') &&
+    /* 减少动效时全部关掉（无障碍兜底，和透明度兜底同一个口径） */
+    /@media \(prefers-reduced-motion: reduce\) \{[\s\S]{0,400}?\.set-group-body[\s\S]{0,120}?transition: none;/.test(css)],
+  ['v2.7.0-beta4: CI 联动搬进「局域网与联动」分组（不再独立成组，控件 id 一个没改）',
+    !html.includes('data-group="func-ci"') &&
+    /data-group="func-lan"[\s\S]{0,6000}?id="rowCiLink"[\s\S]{0,300}?id="setCiLink"[\s\S]{0,600}?id="ciLinkHint"/.test(html) &&
+    /* 关于页的指路文案跟着改；老 id 全在，app.js 按 id 绑定的那几处不用动 */
+    html.includes('「功能 → 局域网与联动 → CI 联动」') &&
+    html.includes('id="rowCiLink"') && html.includes('id="ciLinkHint"')],
   ['v2.7.0-beta3-3: 一键下课在面板右下角（.widget 直属 + flex 尾行 flex-end，不塞标题栏）',
     /* DOM：按钮必须已搬出 #titlebar（出现在 </header> 之后、缩放手柄之前） */
     html.indexOf('id="btnFinishClass"') > html.indexOf('</header>') &&

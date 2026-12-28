@@ -2203,11 +2203,9 @@ function buildCmEjectFn() {
  *  LOCK → 允许移除介质 → DISMOUNT → STORAGE_EJECT_MEDIA → 删挂载点。
  *  真被占用时 LOCK/DISMOUNT 会失败并带 ERROR_BUSY(170)/ACCESS_DENIED(5)，
  *  正好用来区分"被占用"和"没权限"。 */
-function buildVolumeEjectScript(l) {
+/** 卷级弹出的 C# 类型定义（VolEject）。提权/快弹/旧五层三处共用同一份。 */
+function buildVolEjectFn() {
   return [
-    "$ErrorActionPreference = 'Stop'",
-    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
-    "$l = '" + l + "'",
     'Add-Type -TypeDefinition @"',
     'using System;',
     'using System.Runtime.InteropServices;',
@@ -2247,8 +2245,84 @@ function buildVolumeEjectScript(l) {
     '    return r;',
     '  }',
     '}',
-    '"@',
+    '"@'
+  ].join('\n');
+}
+
+function buildVolumeEjectScript(l) {
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    "$l = '" + l + "'",
+    buildVolEjectFn(),
     "Write-Output ('VOL ' + [VolEject]::Run($l))"
+  ].join('\n');
+}
+
+/* --- 一次进程弹完（v2.7.0-beta4，「U 盘弹出太慢」的正面解法）---
+ * 旧链路每一层都新起一个 powershell.exe：冷启动 0.5~2s + Add-Type 现场编 C# 1~3s，
+ * 再各等一轮盘符消失 —— 五层真跑下来 8~15 秒，界面上就是"点了弹出一直转圈"。
+ * 这里把 ①CM 弹 USB 父节点 ②卷级 IOCTL ③Shell 弹出动词 ④WMI Dismount
+ * ⑤mountvol /p 全塞进**同一个** PS 进程，等待也改成进程内 100ms 轮询：
+ *   成功 → 立刻输出 DONE <层名> 并 exit 0（后面几层根本不再跑）；
+ *   CM 明说被占用（veto 3/4/11）→ 直接收摊，省掉后面三层的空等；
+ *   全失败 → 输出 DONE NONE，主进程按 CM=/VOL= 两行还原原因与 needAdmin。
+ * 输出协议：每条事实一行 KEY=VALUE（CM= / VOL= / SHELL= / WMI= / MOUNTVOL=），
+ * 最后一行 DONE <CM|VOL|SHELL|WMI|MOUNTVOL|NONE>。 */
+function buildQuickEjectScript(l) {
+  return [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    "$l = '" + l + "'",
+    "$root = $l + ':' + [char]92",
+    /* 进程内等盘符消失：100ms 一探，最多等 $ms */
+    'function Wait-Gone([int]$ms) {',
+    '  $n = [int]([Math]::Ceiling($ms / 100))',
+    '  for ($i = 0; $i -lt $n; $i++) {',
+    '    if (-not (Test-Path -LiteralPath $root)) { return $true }',
+    '    Start-Sleep -Milliseconds 100',
+    '  }',
+    '  return (-not (Test-Path -LiteralPath $root))',
+    '}',
+    buildCmEjectFn(),
+    buildVolEjectFn(),
+    /* ① CM 弹 USB 父节点：首选（免管理员） */
+    "try { $r1 = InvokeCmEject $l } catch { $r1 = ('EX ' + $_.Exception.Message) }",
+    "Write-Output ('CM=' + $r1)",
+    "if ($r1 -like 'OK*' -and (Wait-Gone 1500)) { Write-Output 'DONE CM'; exit 0 }",
+    /* CM 说被占用 / 驱动不支持 → 别白等后面三层 */
+    "$busy = ($r1 -like 'VETO 3|*') -or ($r1 -like 'VETO 4|*') -or ($r1 -like 'VETO 11|*')",
+    'if (-not $busy) {',
+    /* ② 卷级弹出：LOCK → 允许移除 → DISMOUNT → EJECT → 删挂载点 */
+    "  try { $r2 = [VolEject]::Run($l) } catch { $r2 = ('EX ' + $_.Exception.Message) }",
+    "  Write-Output ('VOL=' + $r2)",
+    "  if (Wait-Gone 1500) { Write-Output 'DONE VOL'; exit 0 }",
+    /* ③ 资源管理器"弹出"动词 */
+    '  try {',
+    '    $sa = New-Object -ComObject Shell.Application',
+    '    $item = $sa.Namespace(17).ParseName($root)',
+    '    if ($item) {',
+    '      foreach ($v in @($item.Verbs())) {',
+    "        if ($v.Name -match 'Eject|弹出|卸除|取出|取り出す') { $v.DoIt(); Write-Output 'SHELL=OK'; break }",
+    '      }',
+    "    } else { Write-Output 'SHELL=NOTFOUND' }",
+    "  } catch { Write-Output ('SHELL=EX ' + $_.Exception.Message) }",
+    "  if (Wait-Gone 1500) { Write-Output 'DONE SHELL'; exit 0 }",
+    /* ④ WMI 卸载卷（Permanent 摘盘符） */
+    '  try {',
+    "    $v = Get-CimInstance Win32_Volume -Filter (\"DriveLetter='\" + $l + \"':\")",
+    '    if ($v) {',
+    '      $dm = Invoke-CimMethod -InputObject $v -MethodName Dismount -Arguments @{ Force = $false; Permanent = $true }',
+    "      Write-Output ('WMI=' + $dm.ReturnValue)",
+    "    } else { Write-Output 'WMI=NOVOL' }",
+    "  } catch { Write-Output ('WMI=EX ' + $_.Exception.Message) }",
+    "  if (Wait-Gone 1200) { Write-Output 'DONE WMI'; exit 0 }",
+    /* ⑤ mountvol /p（要管理员；普通身份立刻报错返回，不会卡） */
+    "  try { $mv = (& mountvol $root /p) 2>&1; Write-Output ('MOUNTVOL=' + (($mv | Out-String).Trim())) } catch { Write-Output ('MOUNTVOL=EX ' + $_.Exception.Message) }",
+    "  if (Wait-Gone 1200) { Write-Output 'DONE MOUNTVOL'; exit 0 }",
+    '}',
+    "Write-Output 'DONE NONE'",
+    'exit 0'
   ].join('\n');
 }
 
@@ -3596,17 +3670,26 @@ ipcMain.handle('eject-drive', async (event, letter) => {
     return { success: true };
   };
 
-  /* --- 1) CM_Request_Device_EjectW：弹 USB **父节点**（首选，免管理员） --- */
-  const cmPs = ["$ErrorActionPreference = 'Stop'", buildCmEjectFn(),
-    "Write-Output (InvokeCmEject '" + l + "')"].join('\n');
-  const r1 = await run('powershell.exe', PS_HEAD.concat(cmPs), 30000);
-  const out1 = (r1.stdout || '').trim();
-  detail.push('CM=' + (out1 || (r1.stderr || '').trim().slice(0, 160) || '(无输出)'));
-  if (out1.indexOf('OK') === 0) {
-    if (await waitGone(6000)) return done();
-    lastError = '系统已接受弹出请求，但盘符在 6 秒内没有消失';
-  } else if (out1.indexOf('VETO') === 0) {
-    const p = out1.slice(5).split('|');
+  /* --- v2.7.0-beta4：五层合并进一次 PowerShell 进程（buildQuickEjectScript）---
+   * 上面那套"每层各起一个 powershell"的老链路（顺序/码表/提示语都保留在这里的
+   * 解析逻辑里）已经收进单个脚本，省掉的正是每次冷启动 + Add-Type 编译的几秒。
+   * 哪一层成功脚本里就 exit，这里只看输出：DONE <层名> → 成功；DONE NONE → 按
+   * CM= / VOL= 两行还原错误原因与 needAdmin（占用方快查只在明确被占用时才起）。 */
+  const rq = await run('powershell.exe', PS_HEAD.concat(buildQuickEjectScript(l)), 45000);
+  const qout = String(rq.stdout || '');
+  const qlines = qout.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  qlines.forEach((ln) => { if (/^(CM|VOL|SHELL|WMI|MOUNTVOL)=/.test(ln)) detail.push(ln); });
+  const doneLine = qlines.filter((ln) => /^DONE\s/.test(ln)).pop() || '';
+  const doneLayer = doneLine.replace(/^DONE\s+/, '');
+  if (doneLayer && doneLayer !== 'NONE') return done();
+
+  const cmLine = (qlines.filter((ln) => ln.indexOf('CM=') === 0)[0] || '').slice(3).trim();
+  const volLine = (qlines.filter((ln) => ln.indexOf('VOL=') === 0)[0] || '').slice(4).trim();
+  let occupiedBusy = false;
+  if (cmLine.indexOf('OK') === 0) {
+    lastError = '系统已接受弹出请求，但盘符没有消失（多半有程序还占着它）';
+  } else if (cmLine.indexOf('VETO') === 0) {
+    const p = cmLine.slice(5).split('|');
     const vt = parseInt(p[0], 10) || 0;
     const rc = parseInt(p[2], 10) || 0;
     lastError = VETO_HINTS[vt] || ('设备被占用，无法弹出（原因码 ' + vt + '）');
@@ -3614,98 +3697,37 @@ ipcMain.handle('eject-drive', async (event, letter) => {
     if (rc === 51) { needAdmin = true; lastError = CM_HINTS[51]; }
     const vetoName = (p[1] || '').trim();
     if (vetoName && (vt === 3 || vt === 4 || vt === 11)) lastError += '（占用方：' + vetoName + '）';
-    /* v2.4.6：明确是"被占用"就别再往后跑 5 层兜底了（每层 PS 冷启动要好几秒，
-     * 而占用状态关掉占用方才能解）。查一下谁占着，直接把名单交给界面弹窗。 */
-    if (vt === 3 || vt === 4 || vt === 11) {
-      const ro = await run('powershell.exe', PS_HEAD.concat(buildOccupantsScript(l)), 15000);
-      const occupied = parseOccupants(ro.stdout);
-      if (occupied.length) {
-        return { success: false, error: lastError, occupied, detail: detail.join(' | ').slice(0, 400) };
-      }
-    }
-  } else if (out1.indexOf('LOCATE') === 0) {
-    const rc = parseInt(out1.slice(6).trim(), 10) || 0;
+    if (vt === 3 || vt === 4 || vt === 11) occupiedBusy = true;
+  } else if (cmLine.indexOf('LOCATE') === 0) {
+    const rc = parseInt(cmLine.slice(6).trim(), 10) || 0;
     lastError = '定位设备节点失败：' + (CM_HINTS[rc] || ('配置管理器返回码 ' + rc));
     if (rc === 51) needAdmin = true;
-  } else if (out1 === 'NODEV') {
+  } else if (cmLine === 'NODEV') {
     lastError = '没有找到该盘符对应的物理设备';
-  } else if (r1.err) {
-    lastError = '调用配置管理器失败：' + String(r1.err.message || '').slice(0, 120);
+  } else if (!cmLine && rq.err) {
+    lastError = '调用配置管理器失败：' + String(rq.err.message || '').slice(0, 120);
   }
-  flagAdmin(out1 + ' ' + (r1.stderr || ''));
-
-  /* --- 2) 卷级弹出（v2.2.3 新增，免管理员；占用/权限会给出明确错误码） --- */
-  if (!driveExists()) return done();
-  const r15 = await run('powershell.exe', PS_HEAD.concat(buildVolumeEjectScript(l)), 30000);
-  const out15 = (r15.stdout || '').trim();
-  detail.push('VOL=' + (out15 || (r15.stderr || '').trim().slice(0, 160) || '(无输出)'));
-  if (out15.indexOf('VOL ') === 0 && await waitGone(5000)) return done();
-  const volBody = out15.replace(/^VOL\s*/, '');
-  // 170 = ERROR_BUSY（卷被占用）、5 = ERROR_ACCESS_DENIED
-  if (/OPEN0=err5/.test(volBody)) needAdmin = true;
-  if (/0\/170|OPEN0=err5/.test(volBody)) {
+  /* 卷级那层给出的明确信号（170 = ERROR_BUSY，5 = ERROR_ACCESS_DENIED） */
+  if (/OPEN0=err5/.test(volLine)) needAdmin = true;
+  if (/0\/170|OPEN0=err5/.test(volLine)) {
+    occupiedBusy = true;
     if (!lastError) lastError = '该 U 盘上还有正在使用的文件（卷被占用），请先关掉打开该盘的窗口或程序';
-    /* 卷被占用：同样快查占用方并提前返回（跳过第 3~5 层，省十几秒） */
-    const ro2 = await run('powershell.exe', PS_HEAD.concat(buildOccupantsScript(l)), 15000);
-    const occupied2 = parseOccupants(ro2.stdout);
-    if (occupied2.length) {
-      return { success: false, error: lastError, occupied: occupied2, detail: detail.join(' | ').slice(0, 400) };
+  }
+  flagAdmin(qout + ' ' + (rq.stderr || ''));
+
+  if (occupiedBusy) {
+    const ro = await run('powershell.exe', PS_HEAD.concat(buildOccupantsScript(l)), 15000);
+    const occupied = parseOccupants(ro.stdout);
+    if (occupied.length) {
+      return { success: false, error: lastError, occupied, detail: detail.join(' | ').slice(0, 400) };
     }
   }
-  flagAdmin(out15 + ' ' + (r15.stderr || ''));
 
-  /* --- 3) 资源管理器右键"弹出"动词 --- */
   if (!driveExists()) return done();
-  const shellPs = [
-    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
-    "$ErrorActionPreference = 'Stop'",
-    "$sa = New-Object -ComObject Shell.Application",
-    "$item = $sa.Namespace(17).ParseName('" + l + ":\\')",
-    "if (-not $item) { Write-Output 'NOTFOUND'; exit 2 }",
-    "foreach ($v in $item.Verbs()) {",
-    "  if ($v.Name -match 'Eject|弹出|卸除|取出|取り出す') { $v.DoIt(); Write-Output 'OK'; exit 0 }",
-    "}",
-    "Write-Output 'NOVERB'; exit 3"
-  ].join('\n');
-
-  const r2 = await run('powershell.exe', PS_HEAD.concat(shellPs), 15000);
-  const out2 = (r2.stdout || '').trim();
-  detail.push('SHELL=' + (out2 || '(无输出)'));
-  if (out2.indexOf('OK') >= 0 && await waitGone(6000)) return done();
-
-  /* --- 4) WMI 卸载卷（Dismount，Permanent=true 会摘掉盘符） --- */
-  if (!driveExists()) return done();
-  const wmiPs = [
-    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
-    "$ErrorActionPreference = 'Stop'",
-    "$v = Get-CimInstance Win32_Volume -Filter \"DriveLetter='" + l + ":'\"",
-    "if (-not $v) { Write-Output 'NOVOL'; exit 2 }",
-    "$r = Invoke-CimMethod -InputObject $v -MethodName Dismount -Arguments @{ Force = $false; Permanent = $true }",
-    "Write-Output ('DISMOUNT ' + $r.ReturnValue)",
-    'exit 0'
-  ].join('\n');
-  const r3 = await run('powershell.exe', PS_HEAD.concat(wmiPs), 20000);
-  const out3 = (r3.stdout || '').trim();
-  detail.push('WMI=' + (out3 || '(无输出)'));
-  if (out3.indexOf('DISMOUNT 0') === 0 && await waitGone(4000)) return done();
-
-  /* --- 5) mountvol 卸载卷（必须是 E:\ 形式；需要管理员） --- */
-  if (!driveExists()) return done();
-  const r4 = await run('mountvol', [l + ':\\', '/p'], 15000);
-  const mv = ((r4.stderr || '').trim() || (r4.stdout || '').trim()).slice(0, 120);
-  detail.push('MOUNTVOL=' + (mv || 'ok'));
-  if (!r4.err && await waitGone(4000)) return done();
-  if (r4.err && mv) {
-    lastError = lastError ? lastError + '；' + mv : mv;
-    flagAdmin(mv);
-  }
 
   return {
     success: false,
     error: lastError || '弹出失败，请确认没有程序正在使用该 U 盘',
-    /* 普通层全失败：界面据此给出"以管理员身份重试"。
-     * 明确的权限信号一定置位；盘符仍在也置位——提权是最后一张牌，
-     * 让用户能一键试，比让他自己猜要强。 */
     needAdmin: needAdmin || driveExists(),
     detail: detail.join(' | ').slice(0, 400)
   };

@@ -191,7 +191,7 @@ const API = window.widgetAPI || (function () {
     getEnv: () => Promise.resolve({ transparent: true, platform: 'browser', release: '0' }),
     // 关于界面：预览模式没有主进程，版本号给个占位；链接用新窗口模拟
     /* 预览模式的版本号：与 package.json 保持一致（_check.js 有同源断言，别让它漂） */
-    getAppVersion: () => Promise.resolve('2.7.0-beta3-3'),
+    getAppVersion: () => Promise.resolve('2.7.0-beta4'),
     openExternal: (url) => { window.open(url, '_blank'); return Promise.resolve(true); },
     /* v2.7.0-beta1：预览模式没有主进程，接管开关只回显不支持 */
     takeoverStatus: () => Promise.resolve({ supported: false, enabled: false, detail: '预览模式' }),
@@ -1890,6 +1890,11 @@ let dragging = false, dragRaf = 0;
 let dragPointerId = null;      // ① 拖拽主指针（其它 pointerId 一律忽略）
 let dragPointerDown = false;   // 主指针是否还按着（软结束判定用）
 let dragEndTimer = 0;          // ② 软结束宽限定时器
+/* v2.7.0-beta4：软结束后的"暂停态"——只停位移不结束会话，见下面 pauseDrag */
+let dragPausedId = null;       // 处于暂停态的指针（null = 没在暂停）
+let dragPausedUntil = 0;       // 暂停态最后可续拖的时刻（ms）
+let dragResumeTimer = 0;       // 暂停态到期后真正收尾的定时器
+const DRAG_RESUME_WINDOW = 900; // 暂停后仍可无缝续拖的时间窗（ms）：触屏拖一半喘气不会断
 let dragSmX = null, dragSmY = null;   // ⑧ 触摸 EMA 平滑值（鼠标路径不用）
 let dragStartX = 0, dragStartY = 0, dragOriginX = 0, dragOriginY = 0, lastX = 0, lastY = 0;
 let dragLastAt = 0;            // 上一次有效位移的时间戳（卡死自救用）
@@ -1990,6 +1995,12 @@ titlebar.addEventListener('pointerdown', (e) => {
     if (Date.now() - dragLastAt < 1500) return;
     endDrag();
   }
+  /* v2.7.0-beta4：上一轮还在"暂停态"（软结束只是停了位移）→ 这边直接接管，
+   * 会话不重开，setDragging 也就不会多开合一次。 */
+  if (dragPausedId) {
+    if (dragResumeTimer) { clearTimeout(dragResumeTimer); dragResumeTimer = 0; }
+    dragPausedId = null;
+  }
   if (dragEndTimer) { clearTimeout(dragEndTimer); dragEndTimer = 0; }
   dragging = true;
   dragPointerId = e.pointerId;
@@ -2003,7 +2014,7 @@ titlebar.addEventListener('pointerdown', (e) => {
   dragOriginX = bounds.x;
   dragOriginY = bounds.y;
   cancelLp();                    // ⑤ 拖动期间不弹长按菜单
-  beginMoveSession(null);        // ⑥ 会话式降载：不再每按一次就摘/戴滤镜
+  if (dragSession <= 0) beginMoveSession(null);   // ⑥ 会话式降载：不再每按一次就摘/戴滤镜（暂停态接管不重复计数）
   try { titlebar.setPointerCapture(e.pointerId); } catch (_) {}
 });
 /* ⑧+⑦ 拖拽移动（v2.6.0 触摸热修；v2.6.2 重做滤波解决"不跟手"）：
@@ -2018,24 +2029,64 @@ titlebar.addEventListener('pointerdown', (e) => {
  *      过滤让软结束的宽限期真正能续上；与 titlebar 上的旧监听靠 dragging/pointerId
  *      判重，不会重复处理。 */
 const endDrag = () => {
-  if (!dragging) return;
+  if (!dragging && !dragPausedId) return;
   dragging = false;
   dragPointerId = null;
   dragPointerDown = false;
+  dragPausedId = null;
   if (dragEndTimer) { clearTimeout(dragEndTimer); dragEndTimer = 0; }
+  if (dragResumeTimer) { clearTimeout(dragResumeTimer); dragResumeTimer = 0; }
   if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
   endMoveSession(() => persist());   // ⑥ 延迟收尾：假结束不再引发滤镜/ Z 序抖动
 };
 /* ② 软结束：cancel / 丢失捕获可能只是系统重做命中测试造成的一过性事件，
- *    先按住不动，宽限期内有新的位移就继续拖，到点才真收尾（避免滤镜反复摘戴）。 */
+ *    先按住不动，宽限期内有新的位移就继续拖，到点才真收尾（避免滤镜反复摘戴）。
+ * 【v2.7.0-beta4】到点后改成 pauseDrag（只暂停位移、不结束会话）：
+ *   手指其实还在屏上，旧版这里直接 endDrag → is-moving 被摘、setDragging(false) 发出去，
+ *   下一帧手指一动又得重新 pointerdown 起一轮；一次手势就是两轮开合
+ *   （drag-diag.log 里 toggles=4 的来源），滤镜摘了又戴 = 用户说的"触摸拖动会闪"。 */
 const softEndDrag = () => {
   if (!dragging) return;
   dragPointerDown = false;
   if (dragEndTimer) clearTimeout(dragEndTimer);
-  dragEndTimer = setTimeout(() => { dragEndTimer = 0; endDrag(); }, DRAG_CANCEL_GRACE);
+  dragEndTimer = setTimeout(() => { dragEndTimer = 0; pauseDrag(); }, DRAG_CANCEL_GRACE);
+};
+const pauseDrag = () => {
+  if (!dragging) return;
+  dragging = false;
+  dragPausedId = dragPointerId;
+  dragPausedUntil = Date.now() + DRAG_RESUME_WINDOW;
+  if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
+  if (dragResumeTimer) clearTimeout(dragResumeTimer);
+  dragResumeTimer = setTimeout(() => { dragResumeTimer = 0; endDrag(); }, DRAG_RESUME_WINDOW);
+};
+const resumeDrag = (e) => {
+  if (dragResumeTimer) { clearTimeout(dragResumeTimer); dragResumeTimer = 0; }
+  if (dragEndTimer) { clearTimeout(dragEndTimer); dragEndTimer = 0; }
+  dragPausedId = null;
+  dragging = true;
+  dragPointerId = e.pointerId;
+  dragPointerDown = true;
+  dragSmX = dragSmY = null;
+  dragLastAt = Date.now();
+  /* 基准重新对齐到"此刻的窗口位置 + 此刻的手指位置"：续上的第一帧位移为 0，不跳 */
+  dragStartX = lastX = e.screenX;
+  dragStartY = lastY = e.screenY;
+  dragOriginX = bounds.x;
+  dragOriginY = bounds.y;
+  try { titlebar.setPointerCapture(e.pointerId); } catch (_) {}
 };
 const onDragMove = (e) => {
-  if (!dragging || e.pointerId !== dragPointerId) return;
+  if (!dragging) {
+    /* 暂停态续拖：同一根手指、还在续拖窗内又来指针 → 就地续上，不再要求抬手重按 */
+    if (!dragPausedId || e.pointerId !== dragPausedId) return;
+    /* 悬停（鼠标/笔没按下，buttons=0）不算，别把暂停的拖拽误续上 */
+    if (!e.buttons) return;
+    if (Date.now() > dragPausedUntil) return;
+    resumeDrag(e);
+    return;
+  }
+  if (e.pointerId !== dragPointerId) return;
   // 鼠标的悬停移动（未按左键）不算拖拽，别把已结束的拖拽续上
   if (e.pointerType === 'mouse' && e.buttons === 0) return;
   if (dragEndTimer) {            // ② 宽限期内又来了位移 → 无缝续上，不摘滤镜
@@ -2054,12 +2105,15 @@ const onDragMove = (e) => {
   if (!dragRaf) dragRaf = requestAnimationFrame(applyMove);  // 一帧最多一次
 };
 const onDragUp = (e) => {
-  if (!dragging || e.pointerId !== dragPointerId) return;
+  /* 暂停态也算这个手势还在：真松手的 pointerup 一样要把会话收干净 */
+  const pid = dragging ? dragPointerId : dragPausedId;
+  if (!pid || e.pointerId !== pid) return;
   endDrag();
 };
 const onDragCancel = (e) => {
-  if (!dragging || e.pointerId !== dragPointerId) return;
-  softEndDrag();
+  const pid = dragging ? dragPointerId : dragPausedId;
+  if (!pid || e.pointerId !== pid) return;
+  if (dragging) softEndDrag();
 };
 titlebar.addEventListener('pointermove', onDragMove);
 document.addEventListener('pointermove', onDragMove, true);
@@ -2067,7 +2121,8 @@ document.addEventListener('pointermove', onDragMove, true);
 titlebar.addEventListener('pointerup', onDragUp);
 titlebar.addEventListener('pointercancel', onDragCancel);
 titlebar.addEventListener('lostpointercapture', (e) => {
-  if (e.pointerId !== undefined && e.pointerId !== dragPointerId) return;
+  const pid = dragging ? dragPointerId : dragPausedId;
+  if (e.pointerId !== undefined && e.pointerId !== pid) return;
   softEndDrag();
 });
 /* 捕获丢失后 up/cancel 也会派到别的元素上：document 捕获段兜底，
@@ -2401,9 +2456,23 @@ function applyWallpaper(info) {
 function repositionWallpaper() {
   const env = document.getElementById('envLayer');
   if (!env || !wallInfo || typeof wallInfo.ax !== 'number') return;
-  env.style.backgroundPosition =
-    (wallInfo.ax - bounds.x).toFixed(1) + 'px ' +
-    (wallInfo.ay - bounds.y).toFixed(1) + 'px';
+  const dx = Math.round(wallInfo.ax - bounds.x);
+  const dy = Math.round(wallInfo.ay - bounds.y);
+  /* v2.7.0-beta4：重定位从"逐帧写 background-position"改成"逐帧挪合成层"。
+   * background-position 是绘制属性 —— 每帧都要把整张整屏尺寸的壁纸重新光栅一遍，
+   * 触摸拖动时（红外框事件率远高于帧率）主线程被这条重绘顶满，窗口位移于是
+   * 每一帧都落后于指针，看上去就是"拖起来发飘 + 一闪一闪"。
+   * translate3d 只改合成器的图层变换，不重绘、不重排；坐标取整数，避免半像素
+   * 让 GPU 再重采样一次（和 setPosition 取整同一个道理）。
+   * 实时底材（body.realtime）例外：那块画布自己按屏幕坐标裁帧、而且就住在
+   * env-layer 里，整层挪走会把画布一起带偏 → 那条路仍写 background-position。 */
+  if (document.body.classList.contains('realtime')) {
+    env.style.transform = 'none';
+    env.style.backgroundPosition = dx + 'px ' + dy + 'px';
+  } else {
+    env.style.backgroundPosition = '0px 0px';
+    env.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0)';
+  }
 }
 
 /* 窗口移动/缩放时把"壁纸偏移"跟着重算。
@@ -2484,6 +2553,7 @@ function stopRealtimeBackdrop() {
   }
   rt.ctx = null;
   document.body.classList.remove('realtime');
+  repositionWallpaper();   // v2.7.0-beta4：退回静态壁纸时把平移量补回去（transform 归位）
   if (typeof API.stopRealtime === 'function') {
     Promise.resolve(API.stopRealtime()).catch(() => {});
   }
@@ -2537,6 +2607,7 @@ async function startExternalRealtime(canvas) {
     if (!lit) {
       lit = true;
       document.body.classList.add('realtime');
+    repositionWallpaper();   // v2.7.0-beta4：底材换画布后壁纸层不再需要平移，这里归位
       updateRealtimeInfo('实时屏幕', 'ok');
     }
     img.src = f.dataUrl;         // 连续赋值会取消上一次解码，天然只留最新帧
@@ -2581,6 +2652,7 @@ async function startRealtimeBackdrop() {
     // 采集被系统掐断（显示器拔了 / 权限回收 / 会话切换）→ 干净地退回静态底材
     track.addEventListener('ended', () => stopRealtimeBackdrop());
     document.body.classList.add('realtime');
+    repositionWallpaper();   // v2.7.0-beta4：底材换画布后壁纸层不再需要平移，这里归位
     updateRealtimeInfo('实时桌面', 'ok');
     rt.raf = requestAnimationFrame(rtLoop);
     return true;
@@ -2606,6 +2678,7 @@ function stopRealtimeBackdropQuiet() {
   }
   rt.ctx = null;
   document.body.classList.remove('realtime');
+  repositionWallpaper();   // v2.7.0-beta4：退回静态壁纸时把平移量补回去（transform 归位）
 }
 
 /* 把视频帧里"窗口矩形"那一块裁出来铺满 canvas。
@@ -4076,13 +4149,39 @@ $('btnSettingsClose').addEventListener('click', () => $('settingsPanel').classLi
   const btns = Array.prototype.slice.call(rail.querySelectorAll('.rail-btn'));
   const secs = btns.map((b) => $(b.dataset.sec)).filter(Boolean);
 
-  const showTab = (id) => {
+  /* v2.7.0-beta4：给每个折叠组的 body 套一层 .set-group-inner。
+   * 展开动画走 grid-template-rows 0fr→1fr，多个子元素会各自占一行、整体压不成
+   * 0 高，所以必须先收成单一子项。只在这一处包；业务代码一律按 id 找控件
+   * （#setXxx / #rowXxx），选择器不受影响。 */
+  Array.prototype.forEach.call(body.querySelectorAll('.set-group > .set-group-body'), (b) => {
+    if (b.querySelector(':scope > .set-group-inner')) return;
+    const inner = document.createElement('div');
+    inner.className = 'set-group-inner';
+    while (b.firstChild) inner.appendChild(b.firstChild);
+    b.appendChild(inner);
+  });
+
+  let curSec = null;
+  const showTab = (id, animate) => {
+    if (!id) return;
+    if (id === curSec) { body.scrollTop = 0; return; }
+    const from = btns.findIndex((b) => b.dataset.sec === curSec);
+    const to = btns.findIndex((b) => b.dataset.sec === id);
     btns.forEach((b) => b.setAttribute('aria-pressed', b.dataset.sec === id ? 'true' : 'false'));
-    secs.forEach((s) => s.classList.toggle('hidden', s.id !== id));
+    secs.forEach((s) => {
+      const on = s.id === id;
+      s.classList.toggle('hidden', !on);
+      s.classList.remove('psec-enter-down', 'psec-enter-up');
+      if (on && animate) {
+        void s.offsetWidth;          // 强制一次回流，切换动画才会重播（不是只播第一次）
+        s.classList.add(to >= from ? 'psec-enter-down' : 'psec-enter-up');
+      }
+    });
+    curSec = id;
     body.scrollTop = 0;
   };
-  btns.forEach((b) => b.addEventListener('click', () => showTab(b.dataset.sec)));
-  showTab(btns[0] && btns[0].dataset.sec);
+  btns.forEach((b) => b.addEventListener('click', () => showTab(b.dataset.sec, true)));
+  showTab(btns[0] && btns[0].dataset.sec, false);
 
   /* 折叠组：点标题栏切换 .is-open，同步 aria-expanded */
   body.addEventListener('click', (e) => {
@@ -7254,7 +7353,7 @@ widget.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   // 拖动/缩放期间（含取消后的宽限期）不弹菜单：触摸"按住再拖"时系统仍会补发
   // contextmenu，菜单在拖动中途出现会带来一次整屏重绘 = 闪。
-  if (dragging || dragPointerDown || resizing || rsPointerDown || dragEndTimer || rsEndTimer) return;
+  if (dragging || dragPointerDown || resizing || rsPointerDown || dragEndTimer || rsEndTimer || dragPausedId) return;
   showCtxMenu(e.clientX, e.clientY);
 });
 

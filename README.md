@@ -2,7 +2,7 @@
 
 > FClassPal是一个主要为班级大屏打造的桌面快捷方式启动器小部件 可用于替代希沃管家助手/桌面助手
 
-![平台](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android%20%C2%B7%20WearOS-blue) ![Electron](https://img.shields.io/badge/Electron-31-47848F) ![测试](https://img.shields.io/badge/tests-1008%20assertions-brightgreen) ![版本](https://img.shields.io/badge/version-2.7.0--beta3--3-orange) ![许可](https://img.shields.io/badge/license-MIT-lightgrey)
+![平台](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android%20%C2%B7%20WearOS-blue) ![Electron](https://img.shields.io/badge/Electron-31-47848F) ![测试](https://img.shields.io/badge/tests-1008%20assertions-brightgreen) ![版本](https://img.shields.io/badge/version-2.7.0--beta4-orange) ![许可](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **FClassPal**是一个常驻桌面的启动器小部件，用于替代希沃管家助手/桌面助手 把常用的应用、文件、文件夹和网页钉在桌面一角，顺手管理 U 盘的弹出。无任务栏图标——右键或长按唤醒菜单，其余时间安静地贴在桌面上。
 
@@ -73,7 +73,7 @@
 
 ## CI 联动（ClassIsland 插件接口）
 
-设置 → 功能 → **CI 联动** 打开后，FClassPal 在本机 `127.0.0.1:47820`
+设置 → 功能 → 局域网与联动 → **CI 联动** 打开后，FClassPal 在本机 `127.0.0.1:47820`
 （被占用就顺延，实际端口见设置页）起一个只监听回环地址的 HTTP 接口，供 [ClassIsland](https://docs.classisland.tech/) 的
 自动化在中控时联动。开关下方会直接显示**接口地址**，插件里只填这个地址即可（**免令牌**）。
 完整的对接说明（含 C# 示例与命令行自测）见 [docs/CI-LINK.md](docs/CI-LINK.md)。
