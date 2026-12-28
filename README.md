@@ -8,7 +8,7 @@
 
 ## 使用
 
-双击即用 建议开启设置里的「接管希沃管家助手」隐藏原生桌面助手，由 FClassPal 完全替代（也可继续使用[HugoAura-Enhanced](https://github.com/blingbling-bow/HugoAura-Enhanced)）
+双击即用 建议开启设置里的「接管希沃管家助手」隐藏原生桌面助手，由 FClassPal 完全替代
 
 ## 功能
 
@@ -147,7 +147,7 @@ node _mksrccheck.js && node _check_src.js    # 由 _check.js 生成源码版，�
 
 | 平台 | 产物 | 处理器架构 |
 |---|---|---|
-| Windows | [FClassPal-2.6.9-fix2.exe](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9-fix2/FClassPal-2.6.9-fix2.exe)（修复版本识别与 toast 遮挡，更新下载体积恢复正常） | x64 |
+| Windows | [FClassPal-2.6.9-fix2.exe](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9-fix2/FClassPal-2.6.9-fix2.exe) | x64 |
 | Linux | [FClassPal-2.6.9-linux-x64.tar.gz](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9-linux-x64.tar.gz) | x64 |
 | Linux | [FClassPal-2.6.9-linux-arm64.tar.gz](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9-linux-arm64.tar.gz) | arm64 |
 | Linux | [FClassPal-2.6.9-linux-loong64.tar.gz](https://github.com/fangyugit/FclassPal/releases/download/v2.6.9/FClassPal-2.6.9-linux-loong64.tar.gz)（适配龙芯架构） | LoongArch64 |
