@@ -2,7 +2,7 @@
 
 > FClassPal是一个主要为班级大屏打造的桌面快捷方式启动器小部件 可用于替代希沃管家助手/桌面助手
 
-![平台](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android%20%C2%B7%20WearOS-blue) ![Electron](https://img.shields.io/badge/Electron-31-47848F) ![测试](https://img.shields.io/badge/tests-1008%20assertions-brightgreen) ![版本](https://img.shields.io/badge/version-2.7.0--beta3-orange) ![许可](https://img.shields.io/badge/license-MIT-lightgrey)
+![平台](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android%20%C2%B7%20WearOS-blue) ![Electron](https://img.shields.io/badge/Electron-31-47848F) ![测试](https://img.shields.io/badge/tests-1008%20assertions-brightgreen) ![版本](https://img.shields.io/badge/version-2.7.0--beta3--2-orange) ![许可](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **FClassPal**是一个常驻桌面的启动器小部件，用于替代希沃管家助手/桌面助手 把常用的应用、文件、文件夹和网页钉在桌面一角，顺手管理 U 盘的弹出。无任务栏图标——右键或长按唤醒菜单，其余时间安静地贴在桌面上。
 
@@ -56,7 +56,7 @@
 ## 内置八套皮肤 + 可安装主题包
 
 从 v2.5.0 起，应用本体只带内置皮肤（v2.6.5 起六套，v2.7.0-beta3 起八套——
-多了 `仿希沃管家助手` 与 `仿希沃桌面助手` 两套，后者可选开「一键下课」按钮），其余主题以 `.fcpt` **主题包**独立分发
+多了 `管家助手` 与 `希沃桌面助手` 两套（照原版实现逐项还原，不是只换配色；后者可选开「一键下课」按钮）），其余主题以 `.fcpt` **主题包**独立分发
 （[FClassPal-theme](https://github.com/fangyugit/FClassPal-theme) 仓库提供规范、
 示例与下载）。桌面安装包的 `themes/` 目录**随附三丽鸥角色的 8 套**，可在主题管理里一键
 离线安装（**安卓安装包内置全部 13 套**，装好即用）；另外 5 套（洛天依 / 乐正绫 /

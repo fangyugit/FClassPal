@@ -191,7 +191,7 @@ const API = window.widgetAPI || (function () {
     getEnv: () => Promise.resolve({ transparent: true, platform: 'browser', release: '0' }),
     // 关于界面：预览模式没有主进程，版本号给个占位；链接用新窗口模拟
     /* 预览模式的版本号：与 package.json 保持一致（_check.js 有同源断言，别让它漂） */
-    getAppVersion: () => Promise.resolve('2.7.0-beta3'),
+    getAppVersion: () => Promise.resolve('2.7.0-beta3-2'),
     openExternal: (url) => { window.open(url, '_blank'); return Promise.resolve(true); },
     /* v2.7.0-beta1：预览模式没有主进程，接管开关只回显不支持 */
     takeoverStatus: () => Promise.resolve({ supported: false, enabled: false, detail: '预览模式' }),
@@ -346,7 +346,7 @@ const BUILTIN_LABEL = {
 const BUILTIN_ACCENT = {
   glass: '#6750A4', liquidglass: '#0A84FF',
   md3: '#6750A4', fluent: '#0B57D0', miuix: '#3482FF', harmony: '#0A59F7',
-  seewoassistant: '#3DA4FF', seewowidgets: '#0A86F2'
+  seewoassistant: '#3DA4FF', seewowidgets: '#1D70F2'
 };
 /* 固定配色（不跟壁纸取色）的内置主题。
  * v2.6.2：清空 —— 用户要求「渐色 / 经典 都要开放颜色的自由选择」。
@@ -359,6 +359,9 @@ const BUILTIN_FIXED = [];
 /* 品牌色主题（v2.6.2）：主色可换，但表面/形状/动效是它们自己的规范。
  * applyBrandAccent 会把用户选的强调色族内联写到 body（内联赢过 body.theme-xxx 规则）。 */
 const BRAND_ACCENT_THEMES = ['miuix', 'harmony', 'seewoassistant', 'seewowidgets'];
+/* v2.7.0-beta3-2：两套「仿希沃」外观 —— 默认主色钉死原版品牌蓝（见 applyBrandAccent），
+ * 只有用户手动指定主色才跟着改。 */
+const SEEWO_BRAND_THEMES = ['seewoassistant', 'seewowidgets'];
 /* 默认初始主题（v2.6.2）：用户点名「以后默认初始主题就设置成"经典"」。
  * 经典 = 原「鸿蒙」那套（id 仍是 harmony）。 */
 const DEFAULT_THEME = 'harmony';
@@ -517,6 +520,13 @@ function applyBrandAccent(palette) {
    * 所以这里一并铺强调色链；--md3-* 角色只在品牌色主题下写，避免串色。 */
   const useAccent = BRAND_ACCENT_THEMES.indexOf(currentTheme) >= 0 || currentTheme === 'liquidglass';
   if (!useAccent) { clearBrandAccent(); return; }
+  /* v2.7.0-beta3-2：这两套是「仿希沃」外观 —— 没手动选色时必须就是原版那支蓝
+   * （管家 #3da4ff / 桌面助手 #1d70f2），跟着壁纸取色一换壁纸就变成别的色，一眼假。
+   * 用户显式切到「手动指定」主色时才让调色板覆盖。 */
+  if (SEEWO_BRAND_THEMES.indexOf(currentTheme) >= 0 && !(config && config.colorMode === 'manual')) {
+    clearBrandAccent();
+    return;
+  }
   if (!palette || !palette.primary) return;
   lastPalette = palette;
   const b = document.body;

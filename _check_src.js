@@ -779,7 +779,7 @@ const checks = [
   /* 版本一致性（不再钉死某个号）：源码版本 = README 徽章 = CHANGELOG 有对应小节
    * = dist 里真有这个版本的 exe。改版本只改 package.json 一处，其余不同步就判红。 */
   ['配置: 版本号三处同源（package.json / README 徽章 / CHANGELOG 小节）',
-    /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(srcPkg.version) &&
+    /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(srcPkg.version) &&
     /* 徽章里预发布版本要把「-」写成「--」，shields 才认 */
     readme.includes('version-' + srcPkg.version.replace(/-/g, '--') + '-orange') &&
     new RegExp('##\\s*v' + srcPkg.version.replace(/\./g, '\\.') + '\\s*—').test(changelog)],
@@ -2121,6 +2121,43 @@ const checks = [
     app.includes("'HarmonyOS Sans SC'") &&
     /* 老配置里 font.family 为空的要迁移成内置字体（主进程与渲染层各一处） */
     /_migrated/.test(main) && /_migrated/.test(app)],
+
+  /* ====== v2.7.0-beta3-2：两套希沃外观照原版数值重做 ====== */
+  ['v2.7.0-beta3-2: 管家助手 = 希沃管家 desktopAssistant 原文数值（0,0,0,.3 + 4px + 48px 栏 + 90×104 裸磁贴）',
+    css.includes('body.theme-seewoassistant .widget { border-radius: 4px !important; }') &&
+    /body\.theme-seewoassistant \.glass-veil \{[\s\S]{0,120}?background: rgba\(0, 0, 0, 0\.3\);/.test(css) &&
+    /body\.theme-seewoassistant \.titlebar \{[\s\S]{0,200}?height: 48px;/.test(css) &&
+    /body\.theme-seewoassistant \.titlebar \{[\s\S]{0,300}?border-bottom: 1px solid rgba\(255, 255, 255, 0\.3\);/.test(css) &&
+    /body\.theme-seewoassistant \.title-input \{[\s\S]{0,200}?font-size: 16px;/.test(css) &&
+    /body\.theme-seewoassistant \.content \{ padding: 24px 15px/.test(css) &&
+    /body\.theme-seewoassistant \.group-title \{[\s\S]{0,300}?font-size: 16px;/.test(css) &&
+    css.includes('minmax(90px, 1fr)') &&
+    css.includes('minmax(78px, 1fr)') &&
+    /body\.theme-seewoassistant #content \.item,[\s\S]{0,200}?min-height: calc\(104px \* var\(--item-scale, 1\)\);/.test(css) &&
+    /body\.theme-seewoassistant #content \.item:active \{ background: rgba\(0, 0, 0, 0\.6\);/.test(css) &&
+    /body\.theme-seewoassistant #content \.item-icon\.item-icon \{[\s\S]{0,200}?width: calc\(64px \* var\(--item-scale, 1\)\);/.test(css) &&
+    /* 磁贴不能有卡片底 / 描边 / 阴影（原版就是裸图标 + 白字） */
+    (function () {
+      const i = css.indexOf('body.theme-seewoassistant #content .item,');
+      const seg = css.slice(i, i + 700);
+      return i > 0 && /background: transparent;/.test(seg) && /border: 0;/.test(seg) && /box-shadow: none;/.test(seg);
+    })()],
+  ['v2.7.0-beta3-2: 希沃桌面助手 = SeewoWidgets 面板（白底 16px 圆角 + #1d70f2 圆标小工具）',
+    css.includes('body.theme-seewowidgets .widget { border-radius: 16px !important; }') &&
+    /body\.theme-seewowidgets \.glass-veil \{[\s\S]{0,120}?background: rgba\(255, 255, 255, 0\.95\);/.test(css) &&
+    /body\.theme-seewowidgets \.titlebar \{[\s\S]{0,160}?height: 48px;/.test(css) &&
+    /body\.theme-seewowidgets \.group-title \{[\s\S]{0,260}?font-size: 12px;/.test(css) &&
+    /body\.theme-seewowidgets #content \.item,[\s\S]{0,200}?min-height: calc\(88px \* var\(--item-scale, 1\)\);/.test(css) &&
+    /body\.theme-seewowidgets #content \.item-icon\.item-icon \{[\s\S]{0,220}?width: calc\(52px \* var\(--item-scale, 1\)\);/.test(css) &&
+    css.includes('body.theme-seewowidgets #content .item-icon.item-icon:not(:has(img))') &&
+    /body\.theme-seewowidgets #content \.item-icon\.item-icon:not\(:has\(img\)\) \{[\s\S]{0,160}?background: #1d70f2;/.test(css) &&
+    /body\.theme-seewowidgets #content \.item-name \{[\s\S]{0,160}?font-size: calc\(12px \* var\(--item-scale, 1\)\);/.test(css) &&
+    app.includes("seewowidgets: '#1D70F2'") &&
+    /id: 'seewowidgets', name: '希沃桌面助手', accent: '#1D70F2'/.test(fs.readFileSync('themes.js', 'utf8'))],
+  ['v2.7.0-beta3-2: 两套仿制外观默认钉死原版蓝（不被壁纸取色串色），手动选色仍可覆盖',
+    app.includes('const SEEWO_BRAND_THEMES') &&
+    app.includes("SEEWO_BRAND_THEMES.indexOf(currentTheme) >= 0 && !(config && config.colorMode === 'manual')") &&
+    html.includes('id="themeSeewoHint"')],
 ];
 let bad = 0;
 checks.forEach((c) => {
