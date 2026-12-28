@@ -6,9 +6,20 @@ FClassPal 2.7.0-beta3 起，设置 → 功能 → 局域网与联动 → **CI �
 在自动化里调用。
 
 - 只监听 `127.0.0.1`，不监听局域网、不对外开放，关掉开关即停。
-- 端口默认 `23114`（被占用时自动往后试 10 个，实际值以设置页显示为准）。
+- 端口优先用 `47820`（**就是 ClassIsland 插件里默认填的那个地址**，局域网服务没开时
+  插件不用改设置即可连上），被占用就顺延 `47821…` / `23114…`；实际值以设置页显示为准。
 - 令牌（32 位十六进制）随开关生成，存在配置文件里，**设置页开关下面那行小字里能看到**：
-  `接口 http://127.0.0.1:23114/fcp　令牌 xxxx`。
+  `接口 http://127.0.0.1:47820/fcp　令牌 xxxx`。插件设置里填这个地址 + 这串令牌即可。
+
+## 两套协议都支持
+
+| 协议 | 端点 | 谁在用 |
+|---|---|---|
+| **FClassPal 联动协议**（`fcp.apply`，顶层平铺 + `args` 嵌套） | `POST /fcp/action` | `FClassPal-ClassIsland-Plugin` 的默认协议（协议 0） |
+| 通用指令协议（`action` = `layout.use` / `theme.set` / …） | `POST /fcp/command` | 手工 curl / 自定义脚本 |
+| 旧版逐项 `set`（`{action:"set", key, value}`） | `POST /fcp/action` | 插件「兼容旧版」协议（协议 1） |
+
+`GET /fcp/ping` 返回里带 `port`，插件「测试连接」会直接显示出来。
 
 ## 鉴权
 
@@ -72,6 +83,38 @@ FClassPal 2.7.0-beta3 起，设置 → 功能 → 局域网与联动 → **CI �
 窗口显隐与窗口模式由**主进程**直接执行（界面正在刷新也能用）；其余动作转发给界面执行，
 超时 8 秒。`fcpc.use` / `fcps.use` 应用成功后会重载界面，指令本身会先回执再刷新。
 
+## FClassPal 联动协议（插件默认用这套）
+
+`POST /fcp/action`，body：
+
+```json
+{
+  "source": "classisland-plugin",
+  "action": "fcp.apply",
+  "scheme": "方案1",
+  "theme": "glass",
+  "themePack": "",
+  "configPack": "",
+  "darkMode": "system",
+  "opacity": 0.75,
+  "visibility": "show",
+  "layout": "grid",
+  "locked": false,
+  "width": 480,
+  "height": 420,
+  "args": { "……同上，顶层平铺与 args 嵌套都认……": "" }
+}
+```
+
+- **只处理出现过的字段**，没出现的保持原状；`action` 也可以是 `fcp.visibility`（只切显隐）。
+- 字段换算：`scheme`→快捷方式布局方案；`theme`→主题/主题包；`themePack`→`.fcps`；
+  `configPack`→`.fcpc`；`darkMode`（`system`/`light`/`dark`）→ 明暗模式；
+  `opacity`→透明度；`visibility`（`show`/`hide`/`toggle`）→ 窗口显隐；
+  `layout`（`grid`/`free`）→ 图标排列方式；`locked`→锁定位置；`width`/`height`→窗口尺寸
+  （全屏模式下改尺寸会被拒并给出原因，先 `window.mode=float`）。
+- 回执：`{ "ok": true, "result": { "applied": [...], "failed": [] } }`；有任何一项失败时
+  `ok=false`，`error` 里写明是哪项、为什么，插件会把它当成执行失败提示出来。
+
 ## 调用示例（C#）
 
 ```csharp
@@ -79,7 +122,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 
-var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:23114") };
+var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:47820") };
 http.DefaultRequestHeaders.Add("X-FCP-Token", "<设置页里那串令牌>");
 
 // 上课 → 方案2 + 希沃桌面助手主题 + 透明度 0.75
@@ -99,10 +142,10 @@ bool ok = json.GetProperty("ok").GetBoolean();
 ## 命令行自测
 
 ```bash
-curl http://127.0.0.1:23114/fcp/ping
-curl -H "X-FCP-Token: <token>" http://127.0.0.1:23114/fcp/state
+curl http://127.0.0.1:47820/fcp/ping
+curl -H "X-FCP-Token: <token>" http://127.0.0.1:47820/fcp/state
 curl -H "X-FCP-Token: <token>" -H "Content-Type: application/json" \
-     -d '{"action":"opacity.set","value":0.8}' http://127.0.0.1:23114/fcp/command
+     -d '{"action":"opacity.set","value":0.8}' http://127.0.0.1:47820/fcp/command
 ```
 
 ## 可选：用 `config.patch` 改其它设置项

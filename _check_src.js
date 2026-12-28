@@ -1947,6 +1947,11 @@ const checks = [
     main.includes("ipcMain.handle('ci-set-enabled'") && main.includes("ipcMain.on('ci-command-result'") &&
     pre.includes("onCiCommand:") && pre.includes("ciReply:") &&
     pre.includes("ciStatus: () => ipcRenderer.invoke('ci-status')") &&
+    /* ClassIsland 插件默认协议：POST /fcp/action + fcp.apply（顶层平铺 + args 嵌套） */
+    main.includes("p === '/fcp/action'") && main.includes('async function ciApply(payload)') &&
+    main.includes('async function ciLegacySet(payload)') &&
+    main.includes("case 'fcp.apply':") && main.includes('const CI_PORT_PREFER = [47820, 23114]') &&
+    fs.existsSync('docs/CI-LINK.md') &&
     app.includes('async function runCiAction(') && app.includes('API.onCiCommand') &&
     app.includes("$('setCiLink').addEventListener('change'")],
   ['v2.7.0-beta1: 支持隐藏分组（数据保留、管理分组里可恢复）',

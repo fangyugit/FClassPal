@@ -4152,7 +4152,11 @@ ipcMain.handle('get-window-mode', () => (loadConfig().windowMode === 'full' ? 'f
  * 其余动作（切方案 / 切主题 / 调透明度 / 改设置）转发给渲染层执行并回传结果。
  * ==================================================================== */
 const CI_LOOPBACK = '127.0.0.1';
+/* 23114 是 FClassPal 自己的 CI 端口；47820 是 ClassIsland 插件里默认填的地址
+ * （同时也是局域网服务的端口），所以优先试它 —— 局域网服务没开时，插件不用改
+ * 任何设置就能直接连上；被占了就往后顺延。 */
 const CI_PORT_DEFAULT = 23114;
+const CI_PORT_PREFER = [47820, 23114];
 let ciServer = null;
 let ciActualPort = 0;
 let ciSeq = 0;
@@ -4228,6 +4232,12 @@ async function ciRun(action, params) {
       return applyWindowMode(p.mode, false);
     case 'app.version':
       return { ok: true, result: { version: app.getVersion() } };
+    /* ---- ClassIsland 插件协议（fcp.apply / fcp.visibility / 旧版 set） ---- */
+    case 'fcp.apply':
+    case 'fcp.visibility':
+      return ciApply(p);
+    case 'set':
+      return ciLegacySet(p);
     default:
       return ciAskRenderer(action, p);
   }
@@ -4247,7 +4257,8 @@ const CI_ACTIONS = [
   { action: 'config.get', params: { key: '配置项名（留空取全部）' }, desc: '读配置' },
   { action: 'config.set', params: { key: '配置项名', value: '值' }, desc: '写单个配置项并立即生效' },
   { action: 'config.patch', params: { '任意键值对': '…' }, desc: '批量写配置项并立即生效' },
-  { action: 'action.run', params: { name: 'finishClass | settings | tidy | resetSize | themeModal | cfgModal' }, desc: '触发一个界面动作' }
+  { action: 'action.run', params: { name: 'finishClass | settings | tidy | resetSize | themeModal | cfgModal' }, desc: '触发一个界面动作' },
+  { action: 'fcp.apply', params: { scheme: '布局方案名称', theme: '主题 id/名称', themePack: '.fcps 名称', configPack: '.fcpc 名称', darkMode: 'system | light | dark', opacity: '0.2~1', visibility: 'show | hide | toggle', layout: 'grid | free', locked: 'true | false', width: '像素', height: '像素' }, desc: '（ClassIsland 插件协议）一次改多项，只处理出现的字段；POST /fcp/action' }
 ];
 function ciReadBody(req) {
   return new Promise((resolve) => {
@@ -4265,12 +4276,92 @@ function ciReadBody(req) {
     req.on('error', () => resolve(null));
   });
 }
+/** 把 ClassIsland 插件的一条 fcp.apply 拆成若干条动作执行。
+ * 窗口相关的（显隐 / 尺寸 / 锁定）由主进程直接做，其余转给界面。 */
+async function ciApply(payload) {
+  const raw = payload || {};
+  const nested = (raw.args && typeof raw.args === 'object') ? raw.args : {};
+  const args = Object.assign({}, nested, raw);
+  delete args.args; delete args.token; delete args.action; delete args.source;
+  const applied = [], failed = [];
+  const step = async (label, ctl, params) => {
+    const r = await ciRun(ctl, params);
+    if (r && r.ok) applied.push(label);
+    else failed.push(label + '：' + ((r && r.error) || '执行失败'));
+    return r;
+  };
+  const has = (k) => args[k] !== undefined && args[k] !== null && args[k] !== '';
+  /* ① 窗口显隐 */
+  if (has('visibility')) {
+    const v = String(args.visibility).toLowerCase();
+    await step('visibility', v === 'hide' ? 'window.hide' : v === 'toggle' ? 'window.toggle' : 'window.show', {});
+  }
+  /* ② 窗口尺寸（悬浮窗状态下改宽高，全屏状态交给窗口模式管） */
+  if (has('width') || has('height')) {
+    const cfg = loadConfig();
+    if (cfg.windowMode === 'full') {
+      failed.push('size：当前是全屏模式，先切回悬浮窗再改尺寸');
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      const b = mainWindow.getBounds();
+      const w = Math.max(200, Math.round(Number(args.width) || b.width));
+      const h = Math.max(160, Math.round(Number(args.height) || b.height));
+      mainWindow.setBounds({ x: b.x, y: b.y, width: w, height: h });
+      applied.push('size');
+    } else failed.push('size：窗口尚未就绪');
+  }
+  /* ③ 锁定位置 */
+  if (has('locked')) {
+    const v = args.locked === true || args.locked === 'true' || args.locked === 1 || args.locked === '1';
+    applyLocked(v);
+    await step('locked', 'config.set', { key: 'locked', value: v });
+  }
+  /* ④ 方案 / 主题 / 外观 / 透明度 / 布局 —— 全部转给界面执行 */
+  if (has('scheme')) await step('scheme', 'layout.use', { id: String(args.scheme), name: String(args.scheme) });
+  if (has('theme')) await step('theme', 'theme.set', { id: String(args.theme), name: String(args.theme) });
+  if (has('themePack')) await step('themePack', 'fcps.use', { id: String(args.themePack), name: String(args.themePack) });
+  if (has('configPack')) await step('configPack', 'fcpc.use', { id: String(args.configPack), name: String(args.configPack) });
+  if (has('darkMode')) {
+    const m = String(args.darkMode).toLowerCase();
+    const ap = (m === 'system' || m === 'auto') ? 'auto' : (m === 'dark' ? 'dark' : 'light');
+    await step('darkMode', 'config.set', { key: 'appearance', value: ap });
+  }
+  if (has('opacity')) await step('opacity', 'opacity.set', { value: Number(args.opacity) });
+  if (has('layout')) {
+    await step('layout', 'config.set', { key: 'layout.mode', value: String(args.layout) === 'free' ? 'free' : 'grid' });
+  }
+  return {
+    ok: failed.length === 0,
+    result: { applied: applied, failed: failed },
+    error: failed.length ? failed.join('；') : undefined
+  };
+}
+/** 旧版「逐项 set」：{ action:'set', key:'opacity', value:0.8 }（插件协议 1 用） */
+async function ciLegacySet(payload) {
+  const p = payload || {};
+  const key = String(p.key || '').trim();
+  const value = p.value;
+  if (!key) return { ok: false, error: 'set 需要 key 与 value' };
+  switch (key) {
+    case 'opacity': return ciRun('opacity.set', { value: Number(value) });
+    case 'blur': return ciRun('blur.set', { value: Number(value), target: 'all' });
+    case 'itemBlur': return ciRun('blur.set', { value: Number(value), target: 'item' });
+    case 'bgBlur': return ciRun('blur.set', { value: Number(value), target: 'bg' });
+    case 'theme': return ciRun('theme.set', { id: String(value), name: String(value) });
+    case 'scheme': return ciRun('layout.use', { id: String(value), name: String(value) });
+    case 'appearance': case 'darkMode': {
+      const m = String(value).toLowerCase();
+      return ciRun('config.set', { key: 'appearance', value: (m === 'system' || m === 'auto') ? 'auto' : m });
+    }
+    default: return ciRun('config.set', { key: key, value: value });
+  }
+}
 function ciStart() {
   if (ciServer) return Promise.resolve(ciStatus());
   const http = require('http');
   const token = ciEnsureToken();
   const cfg = loadConfig();
-  const basePort = parseInt(cfg.ciPort, 10) || CI_PORT_DEFAULT;
+  const savedPort = parseInt(cfg.ciPort, 10) || 0;
+  const basePort = savedPort || CI_PORT_PREFER[0];
   const cors = {
     'access-control-allow-origin': '*',
     'access-control-allow-headers': 'content-type, x-fcp-token, authorization',
@@ -4298,7 +4389,7 @@ function ciStart() {
     const p = u.pathname.replace(/\/+$/, '');
     /* 免令牌的存活探测 */
     if (p === '/fcp/ping' || p === '/fcp') {
-      send(200, { ok: true, app: 'FClassPal', version: app.getVersion(), ci: true });
+      send(200, { ok: true, app: 'FClassPal', version: app.getVersion(), ci: true, port: ciPort() });
       return;
     }
     const bodyObj = req.method === 'POST' ? await ciReadBody(req) : {};
@@ -4311,7 +4402,24 @@ function ciStart() {
     if (p === '/fcp/actions') { send(200, { ok: true, actions: CI_ACTIONS }); return; }
     if (p === '/fcp/state') {
       const r = await ciRun('state.get', {});
-      send(r.ok ? 200 : 500, r.ok ? Object.assign({ ok: true }, r.result || {}) : r);
+      if (!r.ok) { send(500, r); return; }
+      /* 平铺一份 + state 嵌套一份：插件侧两种读法都认 */
+      send(200, Object.assign({ ok: true, state: r.result || {} }, r.result || {}));
+      return;
+    }
+    /* ClassIsland 插件默认协议（协议 0）：POST /fcp/action
+     *   { "source": "classisland-plugin", "action": "fcp.apply",
+     *     "scheme": "方案1", "theme": "glass", "opacity": 0.75,
+     *     "visibility": "show|hide|toggle", "layout": "grid|free",
+     *     "locked": false, "width": 480, "height": 420, "args": { 同上 } }
+     * 顶层平铺与 args 嵌套都认；只处理出现过的字段，没出现的一律不动。 */
+    if (p === '/fcp/action') {
+      const act = String(bodyObj.action || 'fcp.apply').trim();
+      let r;
+      if (act === 'fcp.apply' || act === 'fcp.visibility') r = await ciApply(bodyObj);
+      else if (act === 'set') r = await ciLegacySet(bodyObj);
+      else r = await ciRun(act, bodyObj);
+      send(r.ok ? 200 : 400, r);
       return;
     }
     if (p === '/fcp/command') {
@@ -4325,21 +4433,31 @@ function ciStart() {
     }
     send(404, { ok: false, error: '未知接口：' + p });
   });
+  /* 端口候选：上次用成功的那一个 → 插件默认的 47820 → 23114 → 再往后顺延 10 个 */
+  const ports = [];
+  if (savedPort) ports.push(savedPort);
+  CI_PORT_PREFER.forEach((x) => { if (ports.indexOf(x) < 0) ports.push(x); });
+  if (ports.indexOf(basePort) < 0) ports.push(basePort);
+  for (let i = 1; i <= 10; i++) {
+    const x = basePort + i;
+    if (ports.indexOf(x) < 0) ports.push(x);
+  }
   return new Promise((resolve) => {
-    let port = basePort, tries = 0;
-    const listen = () => { server.listen(port, CI_LOOPBACK); };
+    let idx = 0;
+    const listen = () => { server.listen(ports[idx], CI_LOOPBACK); };
     server.on('error', (e) => {
-      if (e && e.code === 'EADDRINUSE' && tries < 10) {
-        tries++; port++; listen(); return;
+      if (e && e.code === 'EADDRINUSE' && idx < ports.length - 1) {
+        idx++; listen(); return;
       }
       /* 端口全被占 / 权限不足：不抛给用户，只是不让接口跑起来 */
       ciServer = null;
       resolve(ciStatus());
     });
     server.once('listening', () => {
+      const port = ports[idx];
       ciServer = server;
       ciActualPort = port;
-      try { if (port !== basePort) { const c = loadConfig(); c.ciPort = port; saveConfig(c); } } catch (e) { /* 忽略 */ }
+      try { const c = loadConfig(); c.ciPort = port; saveConfig(c); } catch (e) { /* 忽略 */ }
       resolve(ciStatus());
     });
     listen();
