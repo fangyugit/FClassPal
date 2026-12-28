@@ -47,6 +47,12 @@ const BUILTIN = [
     desc: '小米 HyperOS 规范：超大圆角 + 彩色渐变表面 + 回弹动效。' },
   { id: 'harmony', name: '经典', accent: '#0A59F7', fixedPalette: false,
     desc: '中性表面 + 胶囊按钮 + 主色焦点环，圆角与控件沿用系统语言。' },
+  /* v2.7.0-beta3：两套希沃高仿主题（配色与控件取自本机希沃管家 1.6.7.4018
+   * 与希沃桌面助手 SeewoWidgetsSetup 安装包；开放主色/模糊/图标/背景等自定义） */
+  { id: 'seewoassistant', name: '管家助手', accent: '#3DA4FF', fixedPalette: false,
+    desc: '仿希沃管家快捷工具栏：深灰半透 + 希沃蓝，保留 FClassPal 全部自定义。' },
+  { id: 'seewowidgets', name: '希沃桌面助手', accent: '#0A86F2', fixedPalette: false,
+    desc: '仿希沃桌面助手：浅色卡片 + 蓝色应用图标 + HarmonyOS Sans SC，可选一键下课。' },
 ];
 const BUILTIN_IDS = BUILTIN.map((t) => t.id);
 

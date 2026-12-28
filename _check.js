@@ -585,8 +585,8 @@ const checks = [
     /theme: 'harmony',/.test(main) &&
     /id: 'harmony', name: '经典'/.test(fs.readFileSync('themes.js', 'utf8')) &&
     /id: 'miuix', name: '渐色'/.test(fs.readFileSync('themes.js', 'utf8'))],
-  ['多主题 v2.5.0: 内置六套（v2.6.5 起玻璃拆两套）+ 运行时可刷新注册表',
-    /const BUILTIN_THEMES = \['glass', 'liquidglass', 'md3', 'fluent', 'miuix', 'harmony'\]/.test(app) &&
+  ['多主题 v2.5.0: 内置八套（玻璃拆两套 + v2.7.0-beta3 两套希沃）+ 运行时可刷新注册表',
+    /const BUILTIN_THEMES = \['glass', 'liquidglass', 'md3', 'fluent', 'miuix', 'harmony',\s*'seewoassistant', 'seewowidgets'\]/.test(app) &&
     /let THEMES = BUILTIN_THEMES\.slice\(\)/.test(app) &&
     /function applyThemeRegistry\(cards\)/.test(app) &&
     /function loadThemeRegistry\(\)/.test(app) &&
@@ -594,7 +594,7 @@ const checks = [
     /harmony:\s*'#0A59F7'/.test(app) && /accentPicked/.test(app)],
   ['多主题 v2.6.2: 渐色/经典开放主色（不再固定配色），角色主题包仍按 manifest.fixedPalette',
     /const BUILTIN_FIXED = \[\];/.test(app) &&
-    /const BRAND_ACCENT_THEMES = \['miuix', 'harmony'\]/.test(app) &&
+    /const BRAND_ACCENT_THEMES = \['miuix', 'harmony', 'seewoassistant', 'seewowidgets'\]/.test(app) &&
     /function applyBrandAccent\(palette\)/.test(app) &&
     /applyBrandAccent\(lastPalette\)/.test(app) &&
     /fixedPalette: raw\.fixedPalette !== false/.test(fs.readFileSync('themes.js', 'utf8')) &&
@@ -1197,8 +1197,11 @@ const checks = [
   ['v2.2.4: 预览 mock 与种子对齐（空希沃应用分组）',
     /name:\s*'希沃应用',\s*items:\s*\[\]/.test(app)],
   ['v2.2.4: 标题栏默认 FClassPal（html + 全部 fallback）',
+    /* v2.7.0-beta3：BUILTIN_LABEL 里现在真的有「管家助手」这个主题名了，
+     * 所以这条不再靠"代码里不许出现管家助手"兜底，改成直接数 FClassPal 的
+     * fallback 处数（少一处就红）。 */
     html.includes('value="FClassPal"') && html.includes('<title>FClassPal</title>') &&
-    !app.includes("'管家助手'")],
+    (app.match(/\|\| 'FClassPal'/g) || []).length >= 6],
   ['U盘弹出修复仍在', main.includes('CM_Request_Device_EjectW')],
 
   /* ---------------- v2.4.6 ---------------- */
@@ -1227,7 +1230,9 @@ const checks = [
   ['v2.4.6: 设置面板描述文字已清空（只留 JS 回填的 fixedPaletteHint + v2.6.2 每日主题说明）',
     /* v2.6.8 又添了两条（模糊度说明 / 图标大小说明）；v2.7.0-beta1 加接管提示；
      * v2.7.0-beta2 加布局方案「只管布局」说明 */
-    (html.match(/class="row-hint/g) || []).length === 6 &&
+    /* v2.7.0-beta3：设置重构后行内说明变多了（布局方案 / .fcpc / 接管提示 /
+     * 自定义背景 / CI 联动令牌 等），只要求"至少 6 条且都是 js 回填的" */
+    (html.match(/class="row-hint/g) || []).length >= 6 &&
     html.includes('id="fixedPaletteHint"') && !html.includes('themeManageHint')],
   ['v2.4.6: 占用程序弹窗（三键：关闭占用并重试 / 直接重试 / 取消）',
     app.includes('showOccupiedDialog') && main.includes("'close-drive-occupants'") &&
@@ -1359,10 +1364,12 @@ const checks = [
       const mIds = (mb.match(/id: '([a-zA-Z0-9-]+)'/g) || []).map((x) => x.slice(5, -1));
       const rb = app.slice(app.indexOf('const BUILTIN_THEMES'), app.indexOf('const BUILTIN_LABEL'));
       const rIds = (rb.match(/'([a-zA-Z0-9-]+)'/g) || []).map((x) => x.slice(1, -1));
-      return mIds.length === 6 && rIds.length === 6 &&
+      /* v2.7.0-beta3：加了「管家助手」「希沃桌面助手」两套，内置共 8 套 */
+      return mIds.length === 8 && rIds.length === 8 &&
         mIds.slice().sort().join() === rIds.slice().sort().join() &&
         /id: 'glass', name: '玻璃'/.test(mb) &&
-        /id: 'liquidglass', name: 'liquid glass'/.test(mb);
+        /id: 'liquidglass', name: 'liquid glass'/.test(mb) &&
+        /id: 'seewoassistant'/.test(mb) && /id: 'seewowidgets'/.test(mb);
     })()],
   ['v2.6.5: 平面系判定跟着玻璃族走（两处 registry 重建都算）',
     (app.match(/FLAT_THEMES = [^;]*GLASS_FAMILY\.indexOf\(t\) < 0/g) || []).length === 2],
@@ -1667,7 +1674,8 @@ const checks = [
     /font-family: var\(--app-font, -apple-system/.test(css) &&
     /* 字重：全文数值字重都改写成 var(--app-fw, N)，不设就回落原值 */
     (css.match(/font-weight: var\(--app-fw, \d{3}\);/g) || []).length >= 40 &&
-    !/font-weight: \d{3};/.test(cssNC) &&
+    /* v2.7.0-beta3：@font-face 里的 font-weight 是描述符，不能用 var() —— 比对前先把它整块摘掉 */
+    !/font-weight: \d{3};/.test(cssNC.replace(/@font-face\s*\{[^}]*\}/g, '')) &&
     /* 主进程枚举系统字体（注册表），preload 暴露 fontsList */
     main.includes("ipcMain.handle('fonts-list'") &&
     /regQueryFonts/.test(main) &&
@@ -1793,12 +1801,15 @@ const checks = [
     app.includes('function themeSupports(') &&
     /syncCapsControls\(\)/.test(app) &&
     /computeThemeCaps\(\)/.test(app)],
-  ['v2.6.8f: 设置大重组 —— 圆角/窗口大小/图标布局/图标外观全在个性化分区',
-    /id="secPersonal"[\s\S]{0,6000}?id="setRadius"/.test(html) &&
-    /id="secPersonal"[\s\S]{0,6000}?id="setItemSize"/.test(html) &&
-    /id="secPersonal"[\s\S]{0,6000}?id="iconBorderSeg"/.test(html) &&
-    /id="secPersonal"[\s\S]{0,6000}?id="btnSizeDown"/.test(html) &&
-    /id="secFunction"[\s\S]{0,4000}?id="btnManageGroups"/.test(html)],
+  ['v2.6.8f: 设置归属 —— 观感类（圆角/图标大小/图标边框）在个性化，窗口大小与分组在功能',
+    /* v2.7.0-beta3：设置改成「左 3 Tab + 右侧折叠分组」后，个性化分区里多了主题包/
+     * 背景/字体几组，定位窗口拉长到 30000 字符；窗口大小与窗口模式按方案归到功能的
+     * 「窗口与界面布局」组，这里跟着改判据。 */
+    /id="secPersonal"[\s\S]{0,30000}?id="setRadius"/.test(html) &&
+    /id="secPersonal"[\s\S]{0,30000}?id="setItemSize"/.test(html) &&
+    /id="secPersonal"[\s\S]{0,30000}?id="iconBorderSeg"/.test(html) &&
+    /id="secFunction"[\s\S]{0,30000}?id="btnSizeDown"/.test(html) &&
+    /id="secFunction"[\s\S]{0,30000}?id="btnManageGroups"/.test(html)],
   ['v2.6.8f: 调试模式「win 端」模拟 —— 移动端可预览桌面 UI',
     /data-sim="win"/.test(html) &&
     app.includes("applyThemePickVisibility(\n    v === 'android' ? true :")],
@@ -1925,10 +1936,21 @@ const checks = [
     pre.includes("setTakeoverSeewo: (on) => ipcRenderer.invoke('takeover-set', !!on)") &&
     app.includes('async function syncTakeoverStatus()') &&
     bridge.includes('takeoverStatus: function ()')],
-  ['v2.7.0-beta1: CI 联动占位显示敬请期待',
-    html.includes('id="rowCiLink"') && html.includes('class="row is-disabled" id="rowCiLink"') &&
-    html.includes('敬请期待') &&
-    app.includes("$('rowCiLink').addEventListener('click'")],
+  ['v2.7.0-beta3: CI 联动已启用 —— 本地 HTTP 接口（令牌鉴权）+ 插件指令通道',
+    /* 从 beta1 的「敬请期待」占位正式转成可用：开关 → 主进程起 127.0.0.1 上的
+     * HTTP 接口（/fcp/ping /fcp/actions /fcp/state /fcp/command，令牌三种带法），
+     * 动作转给渲染层执行并回执。 */
+    html.includes('id="rowCiLink"') && !html.includes('class="row is-disabled" id="rowCiLink"') &&
+    !html.includes('敬请期待') &&
+    html.includes('id="setCiLink"') && html.includes('id="ciLinkHint"') &&
+    main.includes("const CI_LOOPBACK = '127.0.0.1'") &&
+    main.includes("/fcp/ping") && main.includes("/fcp/actions") &&
+    main.includes("/fcp/state") && main.includes("/fcp/command") &&
+    main.includes("ipcMain.handle('ci-set-enabled'") && main.includes("ipcMain.on('ci-command-result'") &&
+    pre.includes("onCiCommand:") && pre.includes("ciReply:") &&
+    pre.includes("ciStatus: () => ipcRenderer.invoke('ci-status')") &&
+    app.includes('async function runCiAction(') && app.includes('API.onCiCommand') &&
+    app.includes("$('setCiLink').addEventListener('change'")],
   ['v2.7.0-beta1: 支持隐藏分组（数据保留、管理分组里可恢复）',
     app.includes('if (g.hidden) return;') &&
     app.includes("li.className = 'group-row' + (g.hidden ? ' is-hidden' : '')") &&
@@ -1997,6 +2019,89 @@ const checks = [
     pre.includes('onWebViewOpen: (callback)') &&
     app.includes('API.setWebViewOverlayActive(true)') &&
     app.includes('API.setWebViewOverlayActive(false)')],
+
+  /* ====== v2.7.0-beta3 ====== */
+  ['v2.7.0-beta3: 更新包默认下载到 exe 所在目录（便携版认 PORTABLE_EXECUTABLE_DIR）',
+    main.includes('function defaultUpdateDir()') &&
+    main.includes('process.env.PORTABLE_EXECUTABLE_DIR') &&
+    main.includes('process.env.PORTABLE_EXECUTABLE_FILE') &&
+    /function updateDir\(\)[\s\S]{0,700}?defaultUpdateDir\(\)/.test(main) &&
+    /id="setUpdateDir"[^>]*placeholder="默认：当前 exe 所在目录"/.test(html)],
+  ['v2.7.0-beta3: 组件窗口内的网页铺满整窗（overlay 提出 #widget + fixed 全屏 + 访客尺寸跟随）',
+    /\.webview-overlay \{[\s\S]{0,400}?position: fixed;/.test(css) &&
+    /\.webview-overlay \{[\s\S]{0,400}?width: 100vw;/.test(css) &&
+    /\.webview-host \{[\s\S]{0,300}?position: relative;/.test(css) &&
+    app.includes('function syncGuestSize()') && app.includes('new ResizeObserver'),
+    /* overlay 必须落在 #widget 外面，否则又会被 isolation / 圆角裁回半个窗口 */
+    (function () {
+      const i = html.indexOf('id="webViewOverlay"');
+      return i > 0 && i > html.indexOf('id="widget"');
+    })()],
+  ['v2.7.0-beta3: liquid glass 可调主题图标色 + 快捷方式周围模糊开关',
+    /if \(BRAND_ACCENT_THEMES\.indexOf\(t\) >= 0 \|\| t === 'liquidglass'\) applyBrandAccent/.test(app) &&
+    /useAccent = BRAND_ACCENT_THEMES\.indexOf\(currentTheme\) >= 0 \|\| currentTheme === 'liquidglass'/.test(app) &&
+    app.includes("'lg2-no-item-blur'") && app.includes('function syncLg2ItemBlur()') &&
+    /body\.theme-glass\.lg2\.lg2-no-item-blur \.item \{[\s\S]{0,200}?backdrop-filter: none/.test(css) &&
+    html.includes('id="rowLg2ItemBlur"') && html.includes('id="setLg2ItemBlur"')],
+  ['v2.7.0-beta3: 仿希沃管家助手 / 仿希沃桌面助手两套主题（可自定义 + 一键下课）',
+    /id: 'seewoassistant', name: '管家助手'/.test(fs.readFileSync('themes.js', 'utf8')) &&
+    /id: 'seewowidgets', name: '希沃桌面助手'/.test(fs.readFileSync('themes.js', 'utf8')) &&
+    /body\.theme-seewoassistant \{/.test(css) && /body\.theme-seewowidgets \{/.test(css) &&
+    /\.finish-class-btn \{/.test(css) && html.includes('id="btnFinishClass"') &&
+    html.includes('id="rowSeewoFinishClass"') && html.includes('id="setSeewoFinishClass"') &&
+    main.includes("ipcMain.handle('seewo-finish-class'") &&
+    main.includes('const FINISH_CLASS_PROCS') && main.includes('ToggleDesktop()') &&
+    pre.includes("seewoFinishClass: () => ipcRenderer.invoke('seewo-finish-class')") &&
+    app.includes('function syncSeewoFinishClass()')],
+  ['v2.7.0-beta3: 直接从希沃桌面助手导入配置（工具/应用两份 json → 分组与快捷方式）',
+    main.includes('const SEEWO_WIDGETS_JSON') && main.includes('seewoWidgetsToolFile.json') &&
+    main.includes('seewoWidgetsAppFile.json') && main.includes("ipcMain.handle('import-seewo-widgets'") &&
+    /renderer', 'icons', 'seewo'/.test(main) &&
+    pre.includes("importSeewoWidgets: (opts) => ipcRenderer.invoke('import-seewo-widgets', opts)") &&
+    html.includes('id="rowImportSeewo"') && html.includes('id="btnImportSeewoWidgets"') &&
+    app.includes("$('btnImportSeewoWidgets')")],
+  ['v2.7.0-beta3: 设置界面重构 —— 左 3 Tab + 右侧折叠分组（默认只展开第一组）',
+    html.includes('id="secFunction"') && html.includes('id="secPersonal"') && html.includes('id="secAbout"') &&
+    (html.match(/class="set-group(?: is-open)?"/g) || []).length === 14 &&
+    (html.match(/class="set-group is-open"/g) || []).length === 4 &&
+    (html.match(/class="set-group-head"/g) || []).length === 14 &&
+    html.includes('class="set-group-head"') && html.includes('aria-expanded="false"') &&
+    html.includes('set-group-arrow') &&
+    css.includes('.set-group.is-open .set-group-body { display: block; }') &&
+    css.includes('.set-group-arrow {') &&
+    app.includes('function bindPanelRail()') &&
+    /\.set-group-head/.test(app) && app.includes('is-open') &&
+    /* 文案去歧义：五行重命名后的名字都在 */
+    html.includes('快捷方式布局方案') && html.includes('功能配置(.fcpc)') &&
+    html.includes('主题方案(.fcps)') && html.includes('主题包管理(.fcpt)') &&
+    html.includes('图标排列方式') &&
+    /* 使用统计搬去关于页；窗口模式全篇只留一处；背景二级页只在开启时展开 */
+    /id="secAbout"[\s\S]{0,6000}?id="rowUsage"/.test(html) &&
+    (html.match(/data-wmode=/g) || []).length === 2 &&
+    html.includes('id="bgDetail"') && css.includes('.bg-detail.is-open { display: block; }') &&
+    /* 按钮文案不再写「处理中…」 */
+    !app.includes("b.textContent = '处理中…'") && !app.includes("'处理中…'")],
+  ['v2.7.0-beta3: 窗口模式（全屏 / 悬浮窗）—— 主进程切矩形 + 记 floatBounds 还原',
+    main.includes('function applyWindowMode(mode, silent)') &&
+    main.includes("ipcMain.handle('set-window-mode'") &&
+    main.includes("ipcMain.handle('get-window-mode'") &&
+    main.includes('cfg.floatBounds = { x: cur.x, y: cur.y, width: cur.width, height: cur.height }') &&
+    /* 全屏期间不许回写悬浮窗矩形（两处兜底：saveBounds + save-config） */
+    /if \(cfg\.windowMode === 'full'\) return;/.test(main) &&
+    /if \(prev && prev\.windowMode === 'full'\)/.test(main) &&
+    pre.includes("setWindowMode: (mode) => ipcRenderer.invoke('set-window-mode', mode)") &&
+    app.includes('function syncWindowMode()') &&
+    html.includes('id="windowModeSeg"')],
+  ['v2.7.0-beta3: 内置 HarmonyOS Sans SC 字体并设为默认',
+    /\.ttf'?\) format\('truetype'\)/.test(css) &&
+    css.includes("@font-face") &&
+    css.includes("font-family: 'HarmonyOS Sans SC'") &&
+    fs.existsSync('renderer/fonts/HarmonyOS_Sans_SC_Regular.ttf') &&
+    /font: \{ family: 'HarmonyOS Sans SC'/.test(main) &&
+    /font: \{ family: 'HarmonyOS Sans SC'/.test(app) &&
+    app.includes("'HarmonyOS Sans SC'") &&
+    /* 老配置里 font.family 为空的要迁移成内置字体（主进程与渲染层各一处） */
+    /_migrated/.test(main) && /_migrated/.test(app)],
 ];
 let bad = 0;
 checks.forEach((c) => {

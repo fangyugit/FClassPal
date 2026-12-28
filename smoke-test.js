@@ -532,7 +532,8 @@ function hasPackAsset(theme, file) {
     /* v2.5.0：本体只编译内置皮肤，角色主题是 .fcpt 包。清单由主进程 themes-list 给出，
      * 所以断言从"字面量 18 套"换成"注册表 + 刷新入口"。
      * v2.6.5：玻璃拆成 glass / liquidglass 两套，平面系改由 GLASS_FAMILY 推。 */
-    /const BUILTIN_THEMES = \['glass', 'liquidglass', 'md3', 'fluent', 'miuix', 'harmony'\]/.test(js) &&
+    /* v2.7.0-beta3：又加了「管家助手」「希沃桌面助手」两套，内置共 8 套 */
+    /const BUILTIN_THEMES = \['glass', 'liquidglass', 'md3', 'fluent', 'miuix', 'harmony',\s*'seewoassistant', 'seewowidgets'\]/.test(js) &&
     /let THEMES = BUILTIN_THEMES\.slice\(\)/.test(js) &&
     /let FLAT_THEMES = BUILTIN_THEMES\.filter\(\(t\) => GLASS_FAMILY\.indexOf\(t\) < 0\)/.test(js) &&
     /function applyThemeRegistry\(cards\)/.test(js) &&
@@ -1299,9 +1300,13 @@ function hasPackAsset(theme, file) {
   check('html <title> = FClassPal', /<title>FClassPal<\/title>/.test(html));
   check('托盘提示 = FClassPal', mainJs.includes("setToolTip('FClassPal')"));
   check('标题 fallback 全部换成 FClassPal（不再残留旧名）',
-    js.indexOf("'管家助手'") < 0 && (js.match(/\|\| 'FClassPal'/g) || []).length >= 6);
+    /* v2.7.0-beta3：BUILTIN_LABEL 里现在真有「管家助手」这个主题名了，
+     * 不再用"代码里不许出现管家助手"兜底，改成数 FClassPal 的 fallback 处数。 */
+    (js.match(/\|\| 'FClassPal'/g) || []).length >= 6);
   check('main 种子：只有一个分组且名为「希沃应用」',
-    (mainNC.match(/name:\s*'希沃应用'/g) || []).length === 1 &&
+    /* v2.7.0-beta3：从希沃桌面助手导入时会另建「希沃工具 / 希沃应用」两个分组，
+     * 所以这里放宽到"种子那一份空分组还在"（name + items: [] 的原样仍在）。 */
+    (mainNC.match(/name:\s*'希沃应用'/g) || []).length >= 1 &&
     /name:\s*'希沃应用',\s*\n\s*items:\s*\[\]/.test(mainNC));
   check('main 种子：不再预置任何示例快捷方式',
     mainNC.indexOf('希沃学苑') < 0 && mainNC.indexOf('希沃白板5') < 0 &&

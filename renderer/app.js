@@ -152,8 +152,10 @@ const API = window.widgetAPI || (function () {
     appearance: 'light',
     background: { enabled: false, path: '', blur: 0, mask: 0, scale: 100, offsetX: 50, offsetY: 50, fit: 'cover' },
     /* v2.6.8：模糊度 / 图标大小 / 字体，与 main.js 的 DEFAULT_CONFIG 对齐 */
-    blur: 1, itemBlur: 1, itemSize: 84,
-    font: { family: '', weight: 0, size: 100, spacing: 0 },
+    blur: 1, itemBlur: 1, itemSize: 84, lg2ItemBlur: true, seewoFinishClassBtn: false,
+    /* v2.7.0-beta3：窗口模式（'float'=悬浮窗 / 'full'=全屏）与 CI 联动开关 */
+    windowMode: 'float', ciLink: false,
+    font: { family: 'HarmonyOS Sans SC', weight: 0, size: 100, spacing: 0 },
     /* 图标外观（v2.4.2 / v2.4.3 / v2.4.4），与 main.js 的 DEFAULT_CONFIG 对齐 */
     iconFit: 'cover', iconBorder: 'glass',
     iconShape: 'auto', iconRadius: 22, iconRingColor: '', iconMono: false,
@@ -189,11 +191,23 @@ const API = window.widgetAPI || (function () {
     getEnv: () => Promise.resolve({ transparent: true, platform: 'browser', release: '0' }),
     // 关于界面：预览模式没有主进程，版本号给个占位；链接用新窗口模拟
     /* 预览模式的版本号：与 package.json 保持一致（_check.js 有同源断言，别让它漂） */
-    getAppVersion: () => Promise.resolve('2.7.0-beta2'),
+    getAppVersion: () => Promise.resolve('2.7.0-beta3'),
     openExternal: (url) => { window.open(url, '_blank'); return Promise.resolve(true); },
     /* v2.7.0-beta1：预览模式没有主进程，接管开关只回显不支持 */
     takeoverStatus: () => Promise.resolve({ supported: false, enabled: false, detail: '预览模式' }),
     setTakeoverSeewo: () => Promise.resolve({ success: false, error: '预览模式没有管理员提权能力' }),
+    seewoFinishClass: () => Promise.resolve({ success: false, error: '预览模式不支持一键下课' }),
+    importSeewoWidgets: () => Promise.resolve({ success: false, error: '预览模式不支持导入希沃配置' }),
+    /* v2.7.0-beta3：窗口模式（预览模式没有真窗口，全屏当不可用） */
+    setWindowMode: () => Promise.resolve({ success: false, mode: 'float' }),
+    getWindowMode: () => Promise.resolve('float'),
+    onWindowModeChanged: () => () => {},
+    /* v2.7.0-beta3：CI 联动（预览模式没有本地控制接口） */
+    ciStatus: () => Promise.resolve({ enabled: false, running: false, host: '127.0.0.1', port: 23114, token: '', url: 'http://127.0.0.1:23114/fcp' }),
+    ciToken: () => Promise.resolve(''),
+    ciSetEnabled: () => Promise.resolve({ enabled: false, running: false, host: '127.0.0.1', port: 23114, token: '', url: 'http://127.0.0.1:23114/fcp' }),
+    onCiCommand: () => () => {},
+    ciReply: () => {},
     onWebViewOpen: () => () => {},
     setWebViewOverlayActive: () => {},
     // 预览模式取不到真实壁纸：返回 null，让 #envLayer 用内置渐变基底，
@@ -314,7 +328,8 @@ const ctxMenu = $('ctxMenu');
  * 填一次，装/删/排序之后再填一次；界面各处（下拉栏、推荐主色、固定配色判定、
  * 动效门控 FLAT_THEMES）都只读这一份，新增/删除主题不用回来改代码。
  * 安卓壳没有主进程 → 拿不到主题包，注册表就停在"内置五套"，界面照常可用。 */
-const BUILTIN_THEMES = ['glass', 'liquidglass', 'md3', 'fluent', 'miuix', 'harmony'];
+const BUILTIN_THEMES = ['glass', 'liquidglass', 'md3', 'fluent', 'miuix', 'harmony',
+  'seewoassistant', 'seewowidgets'];
 const BUILTIN_LABEL = {
   /* v2.6.2 用户要求改名：鸿蒙 → 经典、MIUI → 渐色。
    * 只改**展示名**，id 保持 miuix / harmony —— id 是配置文件、主题包、探针断言
@@ -323,13 +338,15 @@ const BUILTIN_LABEL = {
    * 整块背景等比收缩）改名「玻璃」，id 仍是 glass，老配置继续落在它上面；
    * 新实现（SDF 边框透镜 + 苹果液态玻璃表面语言）叫「liquid glass」，id = liquidglass。 */
   glass: '玻璃', liquidglass: 'liquid glass',
-  md3: 'MD3', fluent: 'Fluent', miuix: '渐色', harmony: '经典'
+  md3: 'MD3', fluent: 'Fluent', miuix: '渐色', harmony: '经典',
+  seewoassistant: '管家助手', seewowidgets: '希沃桌面助手'
 };
 /* 每套主题的推荐主色：从「莫奈取色」切到「手动指定」时用它当起点，
  * 这样每套风格一上手就是自己的味道（而不是一律基线紫）。 */
 const BUILTIN_ACCENT = {
   glass: '#6750A4', liquidglass: '#0A84FF',
-  md3: '#6750A4', fluent: '#0B57D0', miuix: '#3482FF', harmony: '#0A59F7'
+  md3: '#6750A4', fluent: '#0B57D0', miuix: '#3482FF', harmony: '#0A59F7',
+  seewoassistant: '#3DA4FF', seewowidgets: '#0A86F2'
 };
 /* 固定配色（不跟壁纸取色）的内置主题。
  * v2.6.2：清空 —— 用户要求「渐色 / 经典 都要开放颜色的自由选择」。
@@ -341,7 +358,7 @@ const BUILTIN_ACCENT = {
 const BUILTIN_FIXED = [];
 /* 品牌色主题（v2.6.2）：主色可换，但表面/形状/动效是它们自己的规范。
  * applyBrandAccent 会把用户选的强调色族内联写到 body（内联赢过 body.theme-xxx 规则）。 */
-const BRAND_ACCENT_THEMES = ['miuix', 'harmony'];
+const BRAND_ACCENT_THEMES = ['miuix', 'harmony', 'seewoassistant', 'seewowidgets'];
 /* 默认初始主题（v2.6.2）：用户点名「以后默认初始主题就设置成"经典"」。
  * 经典 = 原「鸿蒙」那套（id 仍是 harmony）。 */
 const DEFAULT_THEME = 'harmony';
@@ -393,13 +410,17 @@ function applyTheme(theme) {
    * 不用复制一份。差异只用 lg2 这个附加标记去叠：透镜滤镜 #liquidGlass2、
    * 高光边框、投影与按钮语言。 */
   document.body.classList.toggle('lg2', t === 'liquidglass');
+  /* v2.7.0-beta3：liquid glass 可选是否启用「快捷方式周围模糊」，
+   * 关掉时 .item 不再吃 backdrop-filter，观感与基线「玻璃」一致。 */
+  document.body.classList.toggle('lg2-no-item-blur',
+    t === 'liquidglass' && config && config.lg2ItemBlur === false);
   /* 动态配色主题标记（v2.4.0）：取色跟着底材（壁纸/自定义背景）走的主题。
    * 黑暗模式下它们的 --md3-* 角色由主进程的 Monet 暗色方案整份给出，CSS 层
    * 必须"别插手"—— body.dark:not(.dyn) 才去压表面角色。 */
   document.body.classList.toggle('dyn', isDynamicTheme(t));
   /* v2.6.2：换到品牌色主题（渐色/经典）要把用户选的主色内联铺上去；
    * 换到别的皮肤必须撤掉，否则上一套的强调色会跟着串过来。 */
-  if (BRAND_ACCENT_THEMES.indexOf(t) >= 0) applyBrandAccent(lastPalette);
+  if (BRAND_ACCENT_THEMES.indexOf(t) >= 0 || t === 'liquidglass') applyBrandAccent(lastPalette);
   else clearBrandAccent();
   /* 图标外观要跟着主题"重算几何"（v2.4.3）：形状选「跟随主题」时，「内部」的内缩量
    * 是从主题给的圆角半径实测出来的 —— 换了主题不重测，MD3 会沿用玻璃的 14.65%
@@ -419,6 +440,8 @@ function applyTheme(theme) {
    * 并把不支持模糊的主题那两根滑条置灰。 */
   syncHomeBar();
   syncBlurControls();
+  syncLg2ItemBlur();
+  syncSeewoFinishClass();
   syncCapsControls();         /* v2.6.8f：不支持透明度/圆角的主题把对应滑条灰掉 */
   syncThemeSelect();          /* 老样式下拉：跟着当前主题显示名字与色点 */
 }
@@ -490,7 +513,10 @@ function clearBrandAccent() {
   brandAccentProps = [];
 }
 function applyBrandAccent(palette) {
-  if (BRAND_ACCENT_THEMES.indexOf(currentTheme) < 0) { clearBrandAccent(); return; }
+  /* v2.7.0-beta3：liquid glass 的图标跟随主色（和 md3 一样可调主题图标颜色），
+   * 所以这里一并铺强调色链；--md3-* 角色只在品牌色主题下写，避免串色。 */
+  const useAccent = BRAND_ACCENT_THEMES.indexOf(currentTheme) >= 0 || currentTheme === 'liquidglass';
+  if (!useAccent) { clearBrandAccent(); return; }
   if (!palette || !palette.primary) return;
   lastPalette = palette;
   const b = document.body;
@@ -499,7 +525,7 @@ function applyBrandAccent(palette) {
     b.style.setProperty(prop, val);
     if (brandAccentProps.indexOf(prop) < 0) brandAccentProps.push(prop);
   };
-  BRAND_ACCENT_ROLES.forEach((role) => {
+  if (BRAND_ACCENT_THEMES.indexOf(currentTheme) >= 0) BRAND_ACCENT_ROLES.forEach((role) => {
     const key = role.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     const hex = palette[key];
     if (!hex) return;
@@ -521,6 +547,7 @@ function applyBrandAccent(palette) {
      * 兜底值只是默认品牌蓝）—— 不在这里同步，用户换主色时按钮会纹丝不动 */
     set('--accent-rgb', tr);
     set('--accent-soft', 'rgb(' + tr + ' / 0.12)');
+    set('--accent-border', 'rgb(' + tr + ' / 0.35)');
     set('--t-accent-c', 'rgb(' + tr + ' / 0.12)');
     set('--t-shadow-hover', '0 10px 26px -10px rgb(' + tr + ' / 0.45)');
   }
@@ -2887,7 +2914,9 @@ function syncBgControls() {
     const lb = $(labelId);
     if (lb) lb.textContent = text;
   };
-  put('setBgBlur', bg.blur, 'bgBlurVal', (Number(bg.blur) || 0) + 'px');
+  put('setBgImgBlur', bg.blur, 'bgBlurVal', (Number(bg.blur) || 0) + 'px');
+  const bgDetail = $('bgDetail');
+  if (bgDetail) bgDetail.classList.toggle('is-open', !!bg.enabled);
   put('setBgMask', bg.mask, 'bgMaskVal', (Number(bg.mask) || 0) + '%');
   put('setBgScale', bg.scale, 'bgScaleVal', (Number(bg.scale) || 100) + '%');
   put('setBgX', bg.offsetX, 'bgXVal', (Number(bg.offsetX) || 0) + '%');
@@ -2902,6 +2931,10 @@ function bgSet(patch, recompute) {
   config.background = Object.assign(bgConfig(), patch);
   applyCustomBackground();
   refreshBgInfo();
+  /* v2.7.0-beta3：自定义背景关着的时候，底下那串「图片模糊 / 蒙版 / 缩放 / 位置 /
+   * 填充方式」整块收起来（二级页面），别让一堆用不上的滑块占版面。 */
+  const bgDetail = $('bgDetail');
+  if (bgDetail) bgDetail.classList.toggle('is-open', bgConfig().enabled === true);
   persist();
   if (recompute) refreshPaletteForBackground();
 }
@@ -3236,7 +3269,8 @@ function blurAdjustable() {
   if (GLASS_FAMILY.indexOf(currentTheme) >= 0) return true;
   /* v2.6.9b：非玻璃内置主题的 --t-blur 已乘 --blur-bg-mul，同样支持调 */
   if (currentTheme === 'md3' || currentTheme === 'fluent' ||
-      currentTheme === 'miuix' || currentTheme === 'harmony') return true;
+      currentTheme === 'miuix' || currentTheme === 'harmony' ||
+      currentTheme === 'seewoassistant' || currentTheme === 'seewowidgets') return true;
   /* 主题包：manifest.blur === true 才解锁（包自己声明适配了模糊度标准） */
   return THEME_BLUR[currentTheme] === true;
 }
@@ -3296,7 +3330,8 @@ function computeThemeCaps() {
 function themeSupports(kind) {
   if (GLASS_FAMILY.indexOf(currentTheme) >= 0 ||
       currentTheme === 'md3' || currentTheme === 'fluent' ||
-      currentTheme === 'miuix' || currentTheme === 'harmony') return true;
+      currentTheme === 'miuix' || currentTheme === 'harmony' ||
+      currentTheme === 'seewoassistant' || currentTheme === 'seewowidgets') return true;
   const c = THEME_CAPS[currentTheme];
   if (!c) return true;
   return c[kind] === true;
@@ -3382,6 +3417,265 @@ function applyBgBlur(v) {
 if ($('setBlur')) $('setBlur').addEventListener('input', (e) => applyBlur(parseFloat(e.target.value)));
 if ($('setItemBlur')) $('setItemBlur').addEventListener('input', (e) => applyItemBlur(parseFloat(e.target.value)));
 if ($('setBgBlur')) $('setBgBlur').addEventListener('input', (e) => applyBgBlur(parseFloat(e.target.value)));
+if ($('setLg2ItemBlur')) $('setLg2ItemBlur').addEventListener('change', (e) => {
+  config.lg2ItemBlur = !!e.target.checked;
+  document.body.classList.toggle('lg2-no-item-blur', currentTheme === 'liquidglass' && !config.lg2ItemBlur);
+  API.saveConfig(config);
+});
+function syncLg2ItemBlur() {
+  const row = $('rowLg2ItemBlur');
+  if (!row) return;
+  row.classList.toggle('hidden', currentTheme !== 'liquidglass');
+  const cb = $('setLg2ItemBlur');
+  if (cb) cb.checked = config.lg2ItemBlur !== false;
+}
+function syncSeewoFinishClass() {
+  const row = $('rowSeewoFinishClass');
+  if (row) row.classList.toggle('hidden', currentTheme !== 'seewowidgets');
+  const cb = $('setSeewoFinishClass');
+  if (cb) cb.checked = !!config.seewoFinishClassBtn;
+  const btn = $('btnFinishClass');
+  if (btn) btn.classList.toggle('hidden',
+    currentTheme !== 'seewowidgets' || !config.seewoFinishClassBtn);
+}
+if ($('setSeewoFinishClass')) $('setSeewoFinishClass').addEventListener('change', (e) => {
+  config.seewoFinishClassBtn = !!e.target.checked;
+  syncSeewoFinishClass();
+  API.saveConfig(config);
+});
+if ($('btnFinishClass')) $('btnFinishClass').addEventListener('click', async () => {
+  try {
+    const r = await API.seewoFinishClass();
+    if (r && r.success) toast('已一键下课，关闭了课堂应用');
+    else toast('一键下课：' + ((r && r.error) || '执行失败'));
+  } catch (e) { toast('一键下课失败：' + e.message); }
+});
+
+/* ---------- 窗口模式（v2.7.0-beta3）：全屏 / 悬浮窗 ----------
+ * 唯一入口：设置 → 功能 → 窗口与界面布局 → 窗口模式。
+ * 真正改窗口矩形的是主进程（悬浮窗/全屏互相切时自己记 floatBounds 还原），
+ * 这里只维护分段按钮与配置，切完顺手刷一次布局（全屏后可用格子更多）。 */
+function syncWindowMode() {
+  const seg = $('windowModeSeg');
+  if (!seg || !config) return;
+  const mode = config.windowMode === 'full' ? 'full' : 'float';
+  seg.querySelectorAll('.seg-btn').forEach((b) => {
+    b.setAttribute('aria-pressed', (b.dataset.wmode || '') === mode ? 'true' : 'false');
+  });
+}
+if ($('windowModeSeg')) $('windowModeSeg').addEventListener('click', async (e) => {
+  const btn = e.target.closest ? e.target.closest('.seg-btn') : null;
+  if (!btn || !config) return;
+  const want = btn.dataset.wmode === 'full' ? 'full' : 'float';
+  if ((config.windowMode === 'full' ? 'full' : 'float') === want) return;
+  config.windowMode = want;
+  syncWindowMode();
+  let r = null;
+  try { r = await API.setWindowMode(want); } catch (err) { r = null; }
+  if (!r || !r.success) {
+    config.windowMode = want === 'full' ? 'float' : 'full';
+    syncWindowMode();
+    toast('窗口模式切换失败' + (r && r.error ? '：' + r.error : ''));
+    return;
+  }
+  persist();
+  toast(want === 'full' ? '已切到全屏' : '已切回悬浮窗');
+});
+if (API.onWindowModeChanged) {
+  API.onWindowModeChanged((mode) => {
+    if (!config) return;
+    config.windowMode = mode === 'full' ? 'full' : 'float';
+    syncWindowMode();
+  });
+}
+
+/* ---------- CI 联动开关（v2.7.0-beta3）----------
+ * 打开后主进程在 127.0.0.1 上起控制接口，把地址与令牌显示在下面这行小字里，
+ * 插件（ClassIsland）里填这两个值就能调。关掉立刻停服务。 */
+let lastCiStatus = null;
+function syncCiLinkHint() {
+  const hint = $('ciLinkHint');
+  if (!hint) return;
+  const on = !!(config && config.ciLink);
+  if (!on || !lastCiStatus || !lastCiStatus.enabled) {
+    hint.textContent = '开启后提供本地控制接口，供 ClassIsland 插件联动切换方案、主题与窗口状态';
+    return;
+  }
+  hint.textContent = '接口 ' + lastCiStatus.url + '　令牌 ' + (lastCiStatus.token || '') +
+    (lastCiStatus.running ? '' : '（接口未启动，可能端口被占用）');
+}
+function syncCiLink() {
+  const cb = $('setCiLink');
+  if (cb) cb.checked = !!(config && config.ciLink);
+  syncCiLinkHint();
+}
+async function refreshCiStatus() {
+  try { lastCiStatus = typeof API.ciStatus === 'function' ? await API.ciStatus() : null; }
+  catch (e) { lastCiStatus = null; }
+  if (lastCiStatus && config) config.ciLink = !!lastCiStatus.enabled;
+  syncCiLink();
+}
+if ($('setCiLink')) $('setCiLink').addEventListener('change', async (e) => {
+  const want = !!e.target.checked;
+  let st = null;
+  try { st = typeof API.ciSetEnabled === 'function' ? await API.ciSetEnabled(want) : null; }
+  catch (err) { toast('CI 联动设置失败：' + (err && err.message || err)); st = null; }
+  lastCiStatus = st || null;
+  config.ciLink = !!(st && st.enabled);
+  const cb = $('setCiLink');
+  if (cb) cb.checked = !!config.ciLink;
+  syncCiLinkHint();
+  API.saveConfig(config);
+  if (want && config.ciLink) toast('CI 联动已开启，接口地址与令牌见下方小字');
+  else if (want) toast('CI 联动开启失败：本地接口没起来（端口被占用？）');
+  else toast('CI 联动已关闭');
+});
+
+/* ---------- CI 联动执行端（v2.7.0-beta3）----------
+ * 主进程把插件来的指令转发过来（API.onCiCommand），这里按动作名执行并回执。
+ * 支持的动作与参数见 main.js 的 CI_ACTIONS（GET /fcp/actions 也能取到）。 */
+/** 按点号路径写配置：'background.enabled' → config.background.enabled（中间层不存在就建） */
+function ciSetDeep(obj, keyPath, value) {
+  const parts = String(keyPath).split('.');
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const k = parts[i];
+    if (!cur[k] || typeof cur[k] !== 'object') cur[k] = {};
+    cur = cur[k];
+  }
+  cur[parts[parts.length - 1]] = value;
+  return obj;
+}
+function ciFindBy(list, p) {
+  const arr = list || [];
+  const id = p && p.id ? String(p.id) : '';
+  const name = p && p.name ? String(p.name) : '';
+  return arr.filter((x) => x && ((id && String(x.id) === id) ||
+    (name && (String(x.name) === name || String(x.id) === name))))[0] || null;
+}
+async function runCiAction(action, params) {
+  const p = params || {};
+  switch (action) {
+    case 'state.get': {
+      ensureSchemes();
+      const s = activeScheme();
+      return {
+        theme: currentTheme,
+        themeName: BUILTIN_LABEL[currentTheme] || currentTheme,
+        layoutScheme: s ? { id: s.id, name: s.name } : null,
+        layoutSchemes: (config.schemes || []).map((x) => ({ id: x.id, name: x.name })),
+        fcpc: config.activeConfigPack || '',
+        fcps: config.activeThemePack || '',
+        opacity: config.opacity, blur: config.blur,
+        itemBlur: config.itemBlur == null ? 1 : config.itemBlur,
+        bgBlur: config.bgBlur == null ? 1 : config.bgBlur,
+        appearance: config.appearance,
+        windowMode: config.windowMode === 'full' ? 'full' : 'float',
+        font: config.font && config.font.family
+      };
+    }
+    case 'layout.use': {
+      ensureSchemes();
+      const t = ciFindBy(config.schemes, p);
+      if (!t) return { ok: false, error: '找不到布局方案：' + (p.id || p.name || '') };
+      if (t.id === config.activeScheme) return { ok: true, result: { id: t.id, name: t.name, unchanged: true } };
+      switchScheme(t.id);
+      return { ok: true, result: { id: t.id, name: t.name } };
+    }
+    case 'fcpc.use':
+    case 'fcps.use': {
+      const kind = action === 'fcpc.use' ? 'fcpc' : 'fcps';
+      if (typeof API.packList !== 'function') return { ok: false, error: '当前环境不支持方案库' };
+      const r = await API.packList(kind);
+      if (!r || !r.success) return { ok: false, error: (r && r.error) || '读取方案库失败' };
+      const t = ciFindBy(r.items, p);
+      if (!t) return { ok: false, error: '找不到' + (kind === 'fcpc' ? '功能配置(.fcpc)' : '主题方案(.fcps)') + '：' + (p.id || p.name || '') };
+      const a = await API.packApply(kind, t.id);
+      if (!a || !a.success) return { ok: false, error: (a && a.error) || '应用失败' };
+      try { await saveActivePackMark(kind, t.id); } catch (e) { /* 标记失败不影响已应用的配置 */ }
+      /* 应用后其余界面要按新配置重载：先回执再刷新，免得指令超时 */
+      setTimeout(() => location.reload(), 900);
+      return { ok: true, result: { kind, id: t.id, name: t.name } };
+    }
+    case 'theme.set':
+    case 'fcpt.use': {
+      const list = ((themeInv && themeInv.themes) || []).concat(
+        BUILTIN_THEMES.map((id) => ({ id, name: BUILTIN_LABEL[id] })));
+      const t = ciFindBy(list, p) ||
+        (p && p.id && (BUILTIN_THEMES.indexOf(p.id) >= 0 || themeInv) ? { id: p.id, name: p.id } : null);
+      if (!t) return { ok: false, error: '找不到主题：' + (p.id || p.name || '') };
+      if (t.id === currentTheme) return { ok: true, result: { id: t.id, name: t.name, unchanged: true } };
+      switchTheme(t.id);
+      return { ok: true, result: { id: t.id, name: t.name } };
+    }
+    case 'opacity.set': {
+      const v = parseFloat(p.value);
+      if (!isFinite(v)) return { ok: false, error: 'opacity.set 需要 value（0~1）' };
+      applyOpacity(v);
+      return { ok: true, result: { opacity: config.opacity } };
+    }
+    case 'blur.set': {
+      const v = parseFloat(p.value);
+      if (!isFinite(v)) return { ok: false, error: 'blur.set 需要 value（0~2）' };
+      const target = p.target || p.kind || 'all';
+      if (target === 'item') { applyItemBlur(v); return { ok: true, result: { itemBlur: config.itemBlur } }; }
+      if (target === 'bg') { applyBgBlur(v); return { ok: true, result: { bgBlur: config.bgBlur } }; }
+      applyBlur(v);
+      return { ok: true, result: { blur: config.blur } };
+    }
+    case 'config.get': {
+      const k = p.key ? String(p.key) : '';
+      if (!k) return { ok: true, result: JSON.parse(JSON.stringify(config)) };
+      return { ok: true, result: config[k] === undefined ? null : config[k] };
+    }
+    case 'config.set':
+    case 'config.patch': {
+      const patch = action === 'config.set'
+        ? (p.key ? { [String(p.key)]: p.value } : null) : p;
+      if (!patch || typeof patch !== 'object') return { ok: false, error: 'config.set 需要 key 与 value' };
+      Object.keys(patch).forEach((k) => {
+        if (k === 'action' || k === 'token') return;
+        /* 支持点号路径（background.enabled / font.family），与设置面板里的层级对应 */
+        ciSetDeep(config, k, patch[k]);
+      });
+      if (patch.font) ensureFontConfig();
+      if (typeof patch.opacity === 'number') applyOpacity(patch.opacity);
+      if (typeof patch.blur === 'number') applyBlur(patch.blur);
+      if (typeof patch.itemBlur === 'number') applyItemBlur(patch.itemBlur);
+      if (typeof patch.bgBlur === 'number') applyBgBlur(patch.bgBlur);
+      if (patch.theme && patch.theme !== currentTheme) switchTheme(patch.theme);
+      if (patch.appearance) refreshAppearance();
+      applyFont(); applyIconLook(); render(); syncSettingsControls(); persist();
+      return { ok: true, result: { applied: Object.keys(patch) } };
+    }
+    case 'action.run': {
+      const name = String(p.name || '');
+      if (name === 'finishClass') {
+        const r = await API.seewoFinishClass();
+        return r && r.success ? { ok: true, result: r } : { ok: false, error: (r && r.error) || '执行失败' };
+      }
+      if (name === 'settings') { openSettings(); return { ok: true, result: { panel: 'settings' } }; }
+      if (name === 'tidy') { $('btnLayoutTidy').click(); return { ok: true, result: { action: 'tidy' } }; }
+      if (name === 'resetSize') { $('btnLayoutResetSize').click(); return { ok: true, result: { action: 'resetSize' } }; }
+      if (name === 'themeModal') { openThemeModal(); return { ok: true, result: { panel: 'themes' } }; }
+      if (name === 'cfgModal') { openPackModal('fcpc'); return { ok: true, result: { panel: 'fcpc' } }; }
+      return { ok: false, error: '未知动作：' + name };
+    }
+    default:
+      return { ok: false, error: '未知的 CI 动作：' + action };
+  }
+}
+if (API.onCiCommand) {
+  API.onCiCommand(async (msg) => {
+    if (!msg || !msg.id) return;
+    let res = null;
+    try { res = await runCiAction(String(msg.action || ''), msg.params || {}); }
+    catch (e) { res = { ok: false, error: (e && e.message) || String(e) }; }
+    if (!res) res = { ok: false, error: '没有返回结果' };
+    API.ciReply(msg.id, !!res.ok, res.ok ? { result: res.result === undefined ? null : res.result }
+      : { error: res.error || '执行失败' });
+  });
+}
 
 /* ---------- 全局字体（v2.6.8） ----------
  * config.font = { family, weight, size, spacing }：
@@ -3394,6 +3688,7 @@ if ($('setBgBlur')) $('setBgBlur').addEventListener('input', (e) => applyBgBlur(
  * 逐个和基准字体比文本宽度，宽度不同即系统装有该字体；探测失败也整表兜底，
  * 保证下拉永远有字体可选（浏览器对不存在的字体自动回退，无害）。 */
 const FONT_CANDIDATES = [
+  'HarmonyOS Sans SC',
   'Microsoft YaHei', '微软雅黑', 'SimSun', '宋体', 'SimHei', '黑体',
   'Microsoft JhengHei', 'DengXian', '等线', 'KaiTi', '楷体', 'FangSong', '仿宋',
   'NSimSun', 'PMingLiU', 'PingFang SC', 'Heiti SC', 'STHeiti', 'Songti SC',
@@ -3427,7 +3722,11 @@ function probeSystemFonts() {
 }
 function ensureFontConfig() {
   if (!config.font || typeof config.font !== 'object') {
-    config.font = { family: '', weight: 0, size: 100, spacing: 0 };
+    config.font = { family: 'HarmonyOS Sans SC', weight: 0, size: 100, spacing: 0, _migrated: true };
+  } else if (config.font.family === '' && config.font.followSystem !== true && config.font._migrated !== true) {
+    /* v2.7.0-beta3：老配置迁到内置默认字体；显式选「跟随系统」的不再覆盖 */
+    config.font.family = 'HarmonyOS Sans SC';
+    config.font._migrated = true;
   }
 }
 function applyFont() {
@@ -3452,6 +3751,8 @@ function bindFontControls() {
   sel.addEventListener('change', (e) => {
     ensureFontConfig();
     config.font.family = e.target.value;
+    config.font.followSystem = !e.target.value;
+    config.font._migrated = true;
     applyFont(); API.saveConfig(config);
   });
   const w = $('setFontWeight');
@@ -3643,6 +3944,10 @@ function openSettings() {
 /* 取色控件：**各套风格都能用**（包括液态玻璃）。
  * 之前只在非 glass 主题下显示，结果默认主题是玻璃 → 用户根本找不到选色入口。 */
 function syncSettingsControls() {
+  syncLg2ItemBlur();
+  syncSeewoFinishClass();
+  syncWindowMode();
+  syncCiLink();
   const box = $('md3ColorBox');
   /* 取色面板在三套动态配色主题下显示（包括默认的液态玻璃——
    * 旧版只在非 glass 时显示，结果默认主题下用户根本找不到选色入口）。
@@ -3750,47 +4055,34 @@ $('btnSettingsClose').addEventListener('click', () => $('settingsPanel').classLi
  * v2.6.2 新增：设置左侧栏 / 按压白光 / 每日随机主题 / 更新弹窗 / 调试模式
  * ================================================================== */
 
-/* ---------- 设置面板左侧分区栏 ----------
- * 三个分区（功能设置 / 个性化 / 关于）在 DOM 里是连续的三段，所以两种导航方式
- * 用的是同一套坐标：rail 点击 = 把 scrollTop 平移到该段顶部；滚动 = 反过来算
- * 现在停在哪一段。§ 不用 scrollIntoView：它会把外层（.panel）也一起滚，
- * 面板会莫名往上跳一截。 */
+/* ---------- 设置面板左侧 3 个 Tab + 右侧折叠分组（v2.7.0-beta3）----------
+ * 左侧 Tab 切换显示的 section（二级页面），右侧每个折叠组独立展开/收起；
+ * 默认只展开每个 Tab 的第一组。业务逻辑一律不动，只是显示/隐藏容器。 */
 (function bindPanelRail() {
   const rail = $('panelRail');
   const body = $('panelBody');
   if (!rail || !body) return;
   const btns = Array.prototype.slice.call(rail.querySelectorAll('.rail-btn'));
   const secs = btns.map((b) => $(b.dataset.sec)).filter(Boolean);
-  let lockUntil = 0;
 
-  const setActive = (id) => {
+  const showTab = (id) => {
     btns.forEach((b) => b.setAttribute('aria-pressed', b.dataset.sec === id ? 'true' : 'false'));
+    secs.forEach((s) => s.classList.toggle('hidden', s.id !== id));
+    body.scrollTop = 0;
   };
-  /* 段落相对**滚动容器内容**的偏移：两个 getBoundingClientRect 相减，
-   * 与 offsetParent 是谁无关（.panel 是 absolute，offsetTop 会带上头部高度）。 */
-  const secOffset = (el) => body.scrollTop + el.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  btns.forEach((b) => b.addEventListener('click', () => showTab(b.dataset.sec)));
+  showTab(btns[0] && btns[0].dataset.sec);
 
-  btns.forEach((b) => {
-    b.addEventListener('click', () => {
-      const sec = $(b.dataset.sec);
-      if (!sec) return;
-      setActive(b.dataset.sec);
-      lockUntil = Date.now() + 700;      // 平滑滚动途中别让 scroll 监听把高亮抢走
-      try {
-        body.scrollTo({ top: Math.max(0, secOffset(sec) - 4), behavior: 'smooth' });
-      } catch (e) {
-        body.scrollTop = Math.max(0, secOffset(sec) - 4);   // 老内核不认 behavior
-      }
-    });
+  /* 折叠组：点标题栏切换 .is-open，同步 aria-expanded */
+  body.addEventListener('click', (e) => {
+    const head = e.target && e.target.closest && e.target.closest('.set-group-head');
+    if (!head) return;
+    const g = head.closest('.set-group');
+    if (!g) return;
+    const open = !g.classList.contains('is-open');
+    g.classList.toggle('is-open', open);
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
   });
-
-  body.addEventListener('scroll', () => {
-    if (Date.now() < lockUntil || !secs.length) return;
-    const probe = body.scrollTop + 28;
-    let cur = secs[0];
-    secs.forEach((s) => { if (secOffset(s) <= probe) cur = s; });
-    if (cur && cur.id) setActive(cur.id);
-  }, { passive: true });
 })();
 
 /* ---------- 滑块按压放大（v2.6.2 保留项；v2.6.2-fix 收窄） ----------
@@ -3875,7 +4167,10 @@ function syncUpdateButtons() {
   const go = $('btnUpdateGo'), ignore = $('btnUpdateIgnore'), close = $('btnUpdateClose');
   if (go) {
     go.disabled = updateBusy;
-    go.textContent = updateBusy ? '处理中…' : '下载并安装';
+    /* v2.7.0-beta3：忙碌时不换文案（用户明确不要「处理中…」这种按钮字），
+     * 只挂 is-busy —— 按钮变灰 + 鼠标变等待态，文字始终是「下载并安装」。 */
+    go.classList.toggle('is-busy', updateBusy);
+    go.textContent = '下载并安装';
   }
   if (ignore) ignore.disabled = updateBusy;
   if (close) close.disabled = updateBusy;
@@ -4088,7 +4383,7 @@ if ($('btnSaveUpdateDir')) {
     const v = ($('setUpdateDir').value || '').trim();
     config.updateDir = v;
     persist();
-    toast(v ? '更新包下载位置改为 ' + v : '已恢复默认下载位置（系统临时目录）');
+    toast(v ? '更新包下载位置改为 ' + v : '已恢复默认下载位置（当前 exe 所在目录）');
   });
 }
 if ($('btnDebugExit')) {
@@ -4123,7 +4418,7 @@ if ($('btnDebugConsole')) {
       ['实时底材', config.realtime ? '开启' : '关闭'],
       ['调试', 'debugMode=' + !!config.debugMode + ' sim=' + (config.simPlatform || 'auto')],
       ['更新源', config.updateApi || 'GitHub 默认'],
-      ['下载位置', config.updateDir || '系统临时目录/FClassPal-updates']
+      ['下载位置', config.updateDir || '当前 exe 所在目录']
     ];
     grid.innerHTML = rows.map((r) =>
       '<div class="debug-k">' + r[0] + '</div><div class="debug-v">' + String(r[1]) + '</div>').join('');
@@ -5206,7 +5501,7 @@ if ($('btnBgClear')) {
   });
 }
 /* 五个参数滑块：拖动是高频操作，只重画底材 + 存盘（防抖），不重算配色 */
-[['setBgBlur', 'blur', 'bgBlurVal', 'px'],
+[['setBgImgBlur', 'blur', 'bgBlurVal', 'px'],
  ['setBgMask', 'mask', 'bgMaskVal', '%'],
  ['setBgScale', 'scale', 'bgScaleVal', '%'],
  ['setBgX', 'offsetX', 'bgXVal', '%'],
@@ -5390,9 +5685,11 @@ function bindPackButton(btnId, fn) {
   const b = $(btnId);
   if (!b) return;
   b.addEventListener('click', async () => {
+    if (b.disabled) return;
     b.disabled = true;
-    const old = b.textContent;
-    b.textContent = '处理中…';
+    /* v2.7.0-beta3：不再把按钮文字换成「处理中…」——用户点名不要这种文案。
+     * 改成只挂 .is-busy（按钮自己变灰 + 一条转动的细线），文字保持不变。 */
+    b.classList.add('is-busy');
     try {
       const r = await fn();
       if (r && r.canceled) { /* 用户点了取消，安静返回 */ }
@@ -5402,7 +5699,7 @@ function bindPackButton(btnId, fn) {
       toast('操作失败：' + (e && e.message || e));
     } finally {
       b.disabled = false;
-      b.textContent = old;
+      b.classList.remove('is-busy');
     }
     return null;
   });
@@ -6368,6 +6665,21 @@ function openInlineWebView(rawUrl) {
   /* 只有主进程开了 webviewTag 时它才是真 <webview>（带 getURL 等方法），
    * 否则是 HTMLUnknownElement，退回 iframe 兜底。 */
   if (el && typeof el.getURL === 'function') {
+    /* Electron <webview> 访客页尺寸按元素像素属性初始化；只给 CSS 100%
+     * 时首次加载可能按默认宽高算，表现为「网页只显示半个窗口」。 */
+    const syncGuestSize = () => {
+      const w = Math.max(1, Math.round(host.clientWidth || window.innerWidth));
+      const h = Math.max(1, Math.round(host.clientHeight || (window.innerHeight - 38)));
+      el.setAttribute('width', String(w));
+      el.setAttribute('height', String(h));
+      el.style.width = w + 'px';
+      el.style.height = h + 'px';
+    };
+    syncGuestSize();
+    overlay._syncGuestSize = syncGuestSize;
+    if (typeof ResizeObserver === 'function') {
+      try { overlay._webRO = new ResizeObserver(syncGuestSize); overlay._webRO.observe(host); } catch (e) {}
+    }
     el.setAttribute('src', u.href);
     el.setAttribute('allowpopups', '');
     el.addEventListener('did-navigate', () => {
@@ -6396,6 +6708,8 @@ function closeInlineWebView() {
   if (!overlay) return;
   const el = overlay._webEl;
   if (el && el.setAttribute) { try { el.setAttribute('src', 'about:blank'); } catch (e) {} }
+  if (overlay._webRO) { try { overlay._webRO.disconnect(); } catch (e) {} overlay._webRO = null; }
+  overlay._syncGuestSize = null;
   if (host) host.innerHTML = '';
   overlay._webEl = null;
   overlay._webUrl = '';
@@ -6420,7 +6734,23 @@ if (typeof API.onWebViewOpen === 'function') {
   API.onWebViewOpen((url) => openInlineWebView(url));
 }
 
-$('rowCiLink').addEventListener('click', () => toast('CI 联动敬请期待'));
+if ($('btnImportSeewoWidgets')) $('btnImportSeewoWidgets').addEventListener('click', async () => {
+  if (typeof API.importSeewoWidgets !== 'function') { toast('当前环境不支持导入希沃配置'); return; }
+  try {
+    const r = await API.importSeewoWidgets();
+    if (!r || !r.success) { toast('导入失败：' + ((r && r.error) || '未找到配置')); return; }
+    const fresh = await API.getConfig();
+    config = fresh;
+    ensureLayoutConfig(); ensureIds(); ensureSchemes();
+    syncSchemeFromConfig();
+    persist();
+    renderGroupList();
+    renderSchemeList();
+    render();
+    toast('已从希沃桌面助手导入 ' + r.count + ' 个快捷方式' +
+      (r.groups && r.groups.length ? '（' + r.groups.join(' / ') + '）' : ''));
+  } catch (e) { toast('导入失败：' + e.message); }
+});
 
 /* ============================================================================
  * WearOS 局域网配对（v2.6.4）
@@ -7290,6 +7620,9 @@ if (typeof API.onTrayAction === 'function') {
   pushWearState();
   /* v2.7.0-beta1：读取希沃管家助手接管状态（HKLM 注册表，不写 config） */
   syncTakeoverStatus();
+  /* v2.7.0-beta3：回填 CI 联动状态（开着的话把地址与令牌填到提示里） */
+  refreshCiStatus();
+  syncWindowMode();
   /* v2.7.0-beta2：预发布版本默认进预发布更新通道，方便后续 beta 之间应用内升级；
    * 用户手动切过通道就尊重他的选择，不再自动改。 */
   if (typeof API.getAppVersion === 'function') {

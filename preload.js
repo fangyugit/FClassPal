@@ -156,6 +156,28 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   /* v2.7.0-beta1：接管希沃管家原生桌面助手（UAC 提权写 HKLM 定制开关） */
   takeoverStatus: () => ipcRenderer.invoke('takeover-status'),
   setTakeoverSeewo: (on) => ipcRenderer.invoke('takeover-set', !!on),
+  /* v2.7.0-beta3：希沃桌面助手一键下课 / CI 联动插件接口 */
+  seewoFinishClass: () => ipcRenderer.invoke('seewo-finish-class'),
+  importSeewoWidgets: (opts) => ipcRenderer.invoke('import-seewo-widgets', opts),
+  ciStatus: () => ipcRenderer.invoke('ci-status'),
+  ciToken: () => ipcRenderer.invoke('ci-token'),
+  ciSetEnabled: (on) => ipcRenderer.invoke('ci-set-enabled', !!on),
+  /* v2.7.0-beta3：窗口模式（全屏 / 悬浮窗，设置 → 功能 → 窗口与界面布局 唯一入口） */
+  setWindowMode: (mode) => ipcRenderer.invoke('set-window-mode', mode),
+  getWindowMode: () => ipcRenderer.invoke('get-window-mode'),
+  onWindowModeChanged: (callback) => {
+    const handler = (_e, mode) => callback(mode);
+    ipcRenderer.on('window-mode-changed', handler);
+    return () => ipcRenderer.removeListener('window-mode-changed', handler);
+  },
+  /* v2.7.0-beta3：CI 联动（ClassIsland 插件）指令下发与回执 */
+  onCiCommand: (callback) => {
+    const handler = (_e, msg) => callback(msg);
+    ipcRenderer.on('ci-command', handler);
+    return () => ipcRenderer.removeListener('ci-command', handler);
+  },
+  ciReply: (id, ok, payload) => ipcRenderer.send('ci-command-result',
+    Object.assign({ id: id, ok: !!ok }, payload || {})),
   /* v2.7.0-beta2：主进程让网页在组件窗口内打开（标题栏带返回） */
   onWebViewOpen: (callback) => {
     const handler = (_e, url) => callback(url);

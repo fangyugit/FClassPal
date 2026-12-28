@@ -218,6 +218,10 @@
         <span id="lockBadge" class="lock-badge hidden" title="位置已锁定">
           <svg class="ic"><use href="#i-lock"/></svg>
         </span>
+        <!-- v2.7.0-beta3：希沃桌面助手主题可选「一键下课」按钮（效果同原版） -->
+        <button id="btnFinishClass" class="finish-class-btn hidden" type="button" title="一键下课">
+          <svg class="ic"><use href="#i-power"/></svg><span>一键下课</span>
+        </button>
       </div>
     </header>
 
@@ -253,23 +257,24 @@
     <!-- 操作提示（不拦截点击） -->
     <div class="hint">右键 / 长按 打开菜单</div>
 
-    <!-- v2.7.0-beta2：网页「在组件窗口内打开」——覆盖在小部件内容之上，
-         标题栏带「返回」，点返回回到快捷方式主界面。 -->
-    <div id="webViewOverlay" class="webview-overlay hidden">
-      <header class="webview-bar">
-        <button id="btnWebViewBack" class="webview-back" type="button" title="返回">
-          <svg class="ic"><use href="#i-up"/></svg><span>返回</span>
-        </button>
-        <span id="webViewTitle" class="webview-title">加载中…</span>
-        <button id="btnWebViewReload" class="webview-act" type="button" title="刷新">
-          <svg class="ic"><use href="#i-refresh"/></svg>
-        </button>
-        <button id="btnWebViewExternal" class="webview-act" type="button" title="在系统浏览器打开">
-          <svg class="ic"><use href="#i-link"/></svg>
-        </button>
-      </header>
-      <div id="webViewHost" class="webview-host"></div>
-    </div>
+  </div>
+
+  <!-- v2.7.0-beta3：网页「在组件窗口内打开」——固定在**整个窗口**（不再放进
+       #widget 的隔离层里），标题栏带「返回」，点返回回到快捷方式主界面。 -->
+  <div id="webViewOverlay" class="webview-overlay hidden">
+    <header class="webview-bar">
+      <button id="btnWebViewBack" class="webview-back" type="button" title="返回">
+        <svg class="ic"><use href="#i-up"/></svg><span>返回</span>
+      </button>
+      <span id="webViewTitle" class="webview-title">加载中…</span>
+      <button id="btnWebViewReload" class="webview-act" type="button" title="刷新">
+        <svg class="ic"><use href="#i-refresh"/></svg>
+      </button>
+      <button id="btnWebViewExternal" class="webview-act" type="button" title="在系统浏览器打开">
+        <svg class="ic"><use href="#i-link"/></svg>
+      </button>
+    </header>
+    <div id="webViewHost" class="webview-host"></div>
   </div>
 
   <!-- 右键 / 长按 弹出菜单（不在主界面上） -->
@@ -292,25 +297,29 @@
       <button class="panel-close" id="btnSettingsClose"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
     <div class="panel-main">
-    <!-- v2.6.2：左侧分区栏。点一下滚到对应分区，滚动时高亮自动跟着走。
-         触摸与鼠标用同一套：rail 是普通按钮，44px 起步的命中区。 -->
-    <nav class="panel-rail" id="panelRail" aria-label="设置分区">
-      <button type="button" class="rail-btn" data-sec="secFunction" aria-pressed="true">
-        <svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>
-        <span>功能</span>
-      </button>
-      <button type="button" class="rail-btn" data-sec="secPersonal" aria-pressed="false">
-        <svg class="ic" aria-hidden="true"><use href="#i-star"/></svg>
-        <span>个性化</span>
-      </button>
-      <button type="button" class="rail-btn" data-sec="secAbout" aria-pressed="false">
-        <svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>
-        <span>关于</span>
-      </button>
-    </nav>
+      <nav class="panel-rail" id="panelRail" aria-label="设置分区">
+        <button type="button" class="rail-btn" data-sec="secFunction" aria-pressed="true">
+          <svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>
+          <span>功能</span>
+        </button>
+        <button type="button" class="rail-btn" data-sec="secPersonal" aria-pressed="false">
+          <svg class="ic" aria-hidden="true"><use href="#i-star"/></svg>
+          <span>个性化</span>
+        </button>
+        <button type="button" class="rail-btn" data-sec="secAbout" aria-pressed="false">
+          <svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>
+          <span>关于</span>
+        </button>
+      </nav>
       <div class="panel-body" id="panelBody">
         <section class="psec" id="secFunction">
           <h4 class="psec-title">功能设置</h4>
+      <div class="set-group is-open" data-group="func-basic">
+        <button type="button" class="set-group-head" aria-expanded="true">
+          <span>基础与布局</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
       <label class="row">
         <span>窗口标题</span>
         <input type="text" id="setTitle" maxlength="12" />
@@ -340,13 +349,20 @@
       <!-- v2.7.0-beta1/beta2：多布局方案。只管布局（分组/快捷方式/坐标/窗口尺寸），
            不碰任何功能配置；当前配置迁移为「方案1」，新建方案是默认布局。 -->
       <div class="row" id="rowScheme">
-        <span>布局方案</span>
+        <span>快捷方式布局方案</span>
         <div class="btn-row">
           <select id="schemeSelect" class="theme-select" aria-label="布局方案"></select>
           <button id="btnSchemeManage" class="text-btn" type="button">管理</button>
         </div>
       </div>
       <p class="row-hint">仅切换布局与快捷方式，不影响功能配置</p>
+      <!-- v2.7.0-beta3：直接读希沃桌面助手 seesoWidgetsToolFile.json / seewoWidgetsAppFile.json -->
+      <div class="row" id="rowImportSeewo">
+        <span>希沃桌面助手</span>
+        <div class="btn-row">
+          <button id="btnImportSeewoWidgets" class="text-btn" type="button">导入配置</button>
+        </div>
+      </div>
       <!-- v2.7.0-beta1：接管希沃管家原生桌面助手（写 HKLM 定制开关 hideAssistant，
            点击时弹一次 UAC）。状态由主进程读注册表回显，不存进 config。 -->
       <label class="row toggle" id="rowTakeoverSeewo">
@@ -354,16 +370,28 @@
         <input type="checkbox" id="setTakeoverSeewo" />
       </label>
       <p class="row-hint hidden" id="takeoverHint"></p>
+      <div class="row" id="rowLayoutOps">
+        <span>快捷操作</span>
+        <div class="btn-row">
+          <button id="btnLayoutTidy" class="text-btn" type="button">一键整理</button>
+          <button id="btnLayoutResetSize" class="text-btn" type="button">还原尺寸</button>
+          <button id="btnLayoutReset" class="text-btn" type="button">恢复默认</button>
+        </div>
+      </div>
       <!-- v2.7.0-beta1：CI 联动占位，功能尚未开放 -->
-      <div class="row is-disabled" id="rowCiLink">
+      <div class="row toggle" id="rowCiLink">
         <span>CI 联动</span>
-        <span class="val ci-soon">敬请期待</span>
+        <input type="checkbox" id="setCiLink" />
       </div>
-      <div class="row">
-        <span></span>
-        <button id="btnResetPos" class="text-btn">重置窗口位置</button>
+      <p class="row-hint" id="ciLinkHint">开启后提供本地控制接口，供 ClassIsland 插件联动切换方案、主题与窗口状态</p>
+        </div>
       </div>
-
+      <div class="set-group" data-group="func-fcpc">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>功能配置方案（.fcpc）</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
       <!-- 配置备份 / 主题方案（v2.4.6）：放设置面板最下面。
            注意 别用 .size-controls 装文字按钮：那个类是给窗口尺寸的 30×30 方形图标
            按钮用的，`.size-controls button` 写死 width/height 30px，文字按钮进去会被
@@ -371,7 +399,7 @@
            命中的是整行 <div>，表现为"按钮完全没反应"）。文字按钮统一放 .btn-row。
            smoke/_check 都有守卫，_rt/_packui.js 用真实鼠标事件复现过。 -->
       <div class="row" id="rowBackup">
-        <span>配置方案</span>
+        <span>功能配置(.fcpc)</span>
         <div class="btn-row">
           <button id="btnCfgManage" class="text-btn" type="button">管理 .fcpc</button>
           <button id="btnCfgExport" class="text-btn">导出</button>
@@ -380,21 +408,54 @@
       </div>
       <!-- v2.5.3：原「主题」行（管理主题 / 获取更多主题）已并入上面的「主题管理」入口
            —— 弹窗里自带「主题仓库」按钮，获取更多主题不必单列。 -->
-      <div class="row" id="rowThemePack">
-        <span>主题方案</span>
-        <div class="btn-row">
-          <button id="btnThemePackManage" class="text-btn" type="button">管理 .fcps</button>
-          <button id="btnThemeExport" class="text-btn">导出</button>
-          <button id="btnThemeImport" class="text-btn">导入</button>
+      <p class="row-hint">功能配置(.fcpc)保存功能设置、快捷方式布局方案、分组与窗口行为</p>
         </div>
       </div>
-
-      <!-- 使用统计（v2.5.0）：设置界面最最下面的纯文字榜，点开的每个快捷方式 +1 -->
-      <div class="row" id="rowUsage">
-        <span>使用统计</span>
-        <div class="usage-list" id="usageList"></div>
+      <div class="set-group" data-group="func-window">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>窗口与界面布局</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
+      <div class="row">
+        <span>窗口大小</span>
+        <div class="size-controls">
+          <button id="btnSizeDown">−</button>
+          <span id="sizeVal">480 × 420</span>
+          <button id="btnSizeUp">＋</button>
+        </div>
+      </div>
+      <div class="row" id="rowWindowMode">
+        <span>窗口模式</span>
+        <div class="seg" id="windowModeSeg" role="group" aria-label="窗口模式">
+          <button type="button" class="seg-btn" data-wmode="float" aria-pressed="true">悬浮窗</button>
+          <button type="button" class="seg-btn" data-wmode="full" aria-pressed="false">全屏</button>
+        </div>
+      </div>
+      <!-- 图标布局（v2.6.0）：网格=自动流式排布；自由=每个图标可拖位置、
+           拉伸大小（编辑模式下按住拖动 / 右下角手柄缩放）。
+           一键整理=按当前窗口重新整齐排一遍；还原尺寸=位置不动恢复默认大小；
+           恢复默认=清掉全部自定义回到网格。 -->
+      <div class="row" id="rowLayoutMode">
+        <span>图标排列方式</span>
+        <div class="seg" id="layoutSeg" role="group" aria-label="图标布局">
+          <button type="button" class="seg-btn" data-layout="grid" aria-pressed="true">网格</button>
+          <button type="button" class="seg-btn" data-layout="free" aria-pressed="false">自由</button>
+        </div>
+      </div>
+      <div class="row">
+        <span></span>
+        <button id="btnResetPos" class="text-btn">重置窗口位置</button>
       </div>
 
+        </div>
+      </div>
+      <div class="set-group" data-group="func-lan">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>局域网与联动</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
       <!-- 局域网设备（v2.6.8，原来只叫手表）：双向都是同一套协议。
            本机当主机：手表/手机「配对电脑」连进来（v2.6.4）；
            本机当客户端：搜索/IP 直连其他设备，用对方的 6 位码配对（v2.6.8）。
@@ -445,49 +506,94 @@
       </div>
         </section>
 
-        <section class="psec" id="secPersonal">
+        </div>
+      </div>
+        </section>
+
+        <section class="psec hidden" id="secPersonal">
           <h4 class="psec-title">个性化</h4>
-      <!-- v2.6.8f：圆角 / 图标布局 / 图标大小 / 图标外观 / 窗口大小这一批
-           「看着长什么样」的项全部收进个性化（用户点名）。
-           功能设置分区只留行为类开关与数据管理。 -->
-      <label class="row">
-        <span>圆角弧度</span>
-        <input type="range" id="setRadius" min="8" max="40" step="1" />
-        <span id="radiusVal" class="val">跟随主题</span>
-      </label>
-      <div class="row">
-        <span>窗口大小</span>
-        <div class="size-controls">
-          <button id="btnSizeDown">−</button>
-          <span id="sizeVal">480 × 420</span>
-          <button id="btnSizeUp">＋</button>
-        </div>
-      </div>
-      <!-- 图标布局（v2.6.0）：网格=自动流式排布；自由=每个图标可拖位置、
-           拉伸大小（编辑模式下按住拖动 / 右下角手柄缩放）。
-           一键整理=按当前窗口重新整齐排一遍；还原尺寸=位置不动恢复默认大小；
-           恢复默认=清掉全部自定义回到网格。 -->
-      <div class="row" id="rowLayoutMode">
-        <span>图标布局</span>
-        <div class="seg" id="layoutSeg" role="group" aria-label="图标布局">
-          <button type="button" class="seg-btn" data-layout="grid" aria-pressed="true">网格</button>
-          <button type="button" class="seg-btn" data-layout="free" aria-pressed="false">自由</button>
-        </div>
-      </div>
-      <div class="row" id="rowLayoutOps">
-        <span>一键操作</span>
+      <div class="set-group is-open" data-group="pers-fcps">
+        <button type="button" class="set-group-head" aria-expanded="true">
+          <span>主题方案（.fcps）</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
+      <div class="row" id="rowThemePack">
+        <span>主题方案(.fcps)</span>
         <div class="btn-row">
-          <button id="btnLayoutTidy" class="text-btn" type="button">一键整理</button>
-          <button id="btnLayoutResetSize" class="text-btn" type="button">还原尺寸</button>
-          <button id="btnLayoutReset" class="text-btn" type="button">恢复默认</button>
+          <button id="btnThemePackManage" class="text-btn" type="button">管理 .fcps</button>
+          <button id="btnThemeExport" class="text-btn">导出</button>
+          <button id="btnThemeImport" class="text-btn">导入</button>
         </div>
       </div>
+
+      <p class="row-hint">主题方案用于保存 / 导入本页整套外观参数（主题、图标、玻璃模糊、背景、字体、明暗、主色等），不包含快捷方式与布局</p>
+        </div>
+      </div>
+      <div class="set-group" data-group="pers-pack">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>主题包管理（.fcpt）</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
+      <!-- 主题风格（v2.5.4 换回老样式）——
+           安卓真机上"只靠主题管理弹窗切换"这条路不稳，而且少了直观的快速切换：
+           设置面板这里直接给一个自绘下拉，点开是 44px 行高的列表，手指按得住，
+           内置皮肤和已装的主题包都在同一份清单里，点一下就换（数据源仍是注册表）。
+           管理（安装/导入/排序/删除）依旧走下面的「主题管理」。 -->
+      <div class="row" id="rowThemePick">
+        <span>主题风格(.fcpt)</span>
+        <div class="tselect" id="themeSelect">
+          <button type="button" class="tselect-btn" id="themeSelectBtn"
+            aria-haspopup="listbox" aria-expanded="false" aria-label="主题风格">
+            <span class="tselect-dot" id="themeSelectDot"></span>
+            <span class="tselect-label" id="themeSelectLabel"></span>
+            <svg class="ic tselect-caret" aria-hidden="true"><use href="#i-down"/></svg>
+          </button>
+          <div class="tselect-pop hidden" id="themeSelectPop" role="listbox" aria-label="主题风格"></div>
+        </div>
+        <!-- v2.6.9b：安卓端下拉旁边直接给导入（「主题管理」行在安卓上藏掉） -->
+        <button id="btnThemeQuickImport" class="text-btn" type="button" title="导入 .fcpt 主题包">导入</button>
+      </div>
+      <!-- 主题管理（v2.5.0）：本体只带五套内置皮肤，其余主题是 .fcpt 主题包。
+           这里只管安装/导入/排序/删除，页面底部的弹窗承担全部管理操作。 -->
+      <div class="row" id="rowThemeManage">
+        <span>主题包管理(.fcpt)</span>
+        <div class="btn-row">
+          <button id="btnThemeManage" class="text-btn" type="button">安装 / 排序 / 导入</button>
+        </div>
+      </div>
+      <!-- v2.6.8f：随包主题补装入口 —— 只在「APK/安装目录里带了包但没装上」时露出。
+           安卓端「主题管理」整行是藏起来的，没有这一行用户遇到"主题包不见了"
+           就只剩卸载重装一条路。 -->
+      <div class="row hidden" id="rowThemeRepair">
+        <span>随包主题</span>
+        <div class="btn-row">
+          <button id="btnThemeRepair" class="text-btn" type="button">补装随包主题</button>
+        </div>
+      </div>
+      <!-- v2.6.9b：界面版本（安卓端）—— WearOS 版是纯 Java 原生界面（无 WebView），
+           没有 WebView 的设备由壳自动落到这套；有 WebView 时这里手动打开。 -->
+      <div class="row" id="rowWearUi">
+        <span>界面版本</span>
+        <div class="seg" id="uiModeSeg" role="group" aria-label="界面版本">
+          <button type="button" class="seg-btn" data-ui="touch" aria-pressed="true">触屏版</button>
+          <button type="button" class="seg-btn" data-ui="wear" aria-pressed="false">WearOS 版</button>
+        </div>
+      </div>
+        </div>
+      </div>
+      <div class="set-group" data-group="pers-icon">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>图标外观</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
       <label class="row">
         <span>图标大小</span>
         <input type="range" id="setItemSize" min="56" max="140" step="2" />
         <span id="itemSizeVal" class="val">84px</span>
       </label>
-      <p class="row-hint">网格模式：拖下面的「图标大小」整体缩放；编辑模式里拖图标右下角的手柄可单独调某个格子的跨度与高度</p>
       <!-- 图标外观（v2.4.2 起）：填充方式只影响图片图标；边框与形状对预设/字符图标也生效 -->
       <div class="row">
         <span>图标填充</span>
@@ -533,6 +639,15 @@
           <button type="button" class="text-btn" id="btnIconRingClear">恢复默认</button>
         </div>
       </div>
+      <p class="row-hint">网格模式：拖下面的「图标大小」整体缩放；编辑模式里拖图标右下角的手柄可单独调某个格子的跨度与高度</p>
+        </div>
+      </div>
+      <div class="set-group" data-group="pers-blur">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>玻璃与模糊</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
       <!-- v2.6.9：透明度 / 模糊度 / 图片这些「看着长什么样」的项统一收进个性化
            （原来散在功能设置里，用户提过"整理设置"）。 -->
       <label class="row">
@@ -557,6 +672,17 @@
         <input type="range" id="setBgBlur" min="0" max="2" step="0.01" />
         <span id="setBgBlurVal" class="val">100%</span>
       </label>
+      <!-- v2.7.0-beta3：liquid glass 专属——是否启用快捷方式周围的模糊；
+           关掉后与基线「玻璃」主题一致（仅切到 liquid glass 时显示） -->
+      <label class="row toggle hidden" id="rowLg2ItemBlur">
+        <span>快捷方式周围模糊</span>
+        <input type="checkbox" id="setLg2ItemBlur" />
+      </label>
+      <!-- v2.7.0-beta3：希沃桌面助手主题专属——一键下课按钮（效果同原版） -->
+      <label class="row toggle hidden" id="rowSeewoFinishClass">
+        <span>一键下课按钮</span>
+        <input type="checkbox" id="setSeewoFinishClass" />
+      </label>
       <p class="row-hint" id="blurHint">组件模糊度管面板/菜单/弹窗；快捷方式周围管图标卡片；主界面背景模糊度管主界面这块大玻璃（100% = 原档）</p>
       <div class="row">
         <span>毛玻璃</span>
@@ -570,11 +696,25 @@
         <span>玻璃底材</span>
         <span id="realtimeInfo" class="val blur-info">未开启</span>
       </div>
+        </div>
+      </div>
+      <div class="set-group" data-group="pers-bg">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>背景与窗口</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
+      <label class="row">
+        <span>圆角弧度</span>
+        <input type="range" id="setRadius" min="8" max="40" step="1" />
+        <span id="radiusVal" class="val">跟随主题</span>
+      </label>
             <!-- 自定义背景图（v2.4.0）：选图 + 模糊 / 白色蒙版 / 裁剪 -->
       <label class="row toggle">
         <span>自定义背景</span>
         <input type="checkbox" id="setBgOn" />
       </label>
+      <div id="bgDetail" class="bg-detail">
       <div class="row">
         <span>背景图片</span>
         <!-- 注意 别用 .size-controls 装文字按钮：那个类是给窗口尺寸的 30×30 方形图标
@@ -593,7 +733,7 @@
       </div>
       <label class="row">
         <span>图片模糊</span>
-        <input type="range" id="setBgBlur" min="0" max="40" step="1" />
+        <input type="range" id="setBgImgBlur" min="0" max="40" step="1" />
         <span id="bgBlurVal" class="val">0px</span>
       </label>
       <label class="row">
@@ -624,51 +764,15 @@
           <option value="tile">平铺</option>
         </select>
       </div>
-      <!-- 主题风格（v2.5.4 换回老样式）——
-           安卓真机上"只靠主题管理弹窗切换"这条路不稳，而且少了直观的快速切换：
-           设置面板这里直接给一个自绘下拉，点开是 44px 行高的列表，手指按得住，
-           内置皮肤和已装的主题包都在同一份清单里，点一下就换（数据源仍是注册表）。
-           管理（安装/导入/排序/删除）依旧走下面的「主题管理」。 -->
-      <div class="row" id="rowThemePick">
-        <span>主题风格</span>
-        <div class="tselect" id="themeSelect">
-          <button type="button" class="tselect-btn" id="themeSelectBtn"
-            aria-haspopup="listbox" aria-expanded="false" aria-label="主题风格">
-            <span class="tselect-dot" id="themeSelectDot"></span>
-            <span class="tselect-label" id="themeSelectLabel"></span>
-            <svg class="ic tselect-caret" aria-hidden="true"><use href="#i-down"/></svg>
-          </button>
-          <div class="tselect-pop hidden" id="themeSelectPop" role="listbox" aria-label="主题风格"></div>
-        </div>
-        <!-- v2.6.9b：安卓端下拉旁边直接给导入（「主题管理」行在安卓上藏掉） -->
-        <button id="btnThemeQuickImport" class="text-btn" type="button" title="导入 .fcpt 主题包">导入</button>
       </div>
-      <!-- 主题管理（v2.5.0）：本体只带五套内置皮肤，其余主题是 .fcpt 主题包。
-           这里只管安装/导入/排序/删除，页面底部的弹窗承担全部管理操作。 -->
-      <div class="row" id="rowThemeManage">
-        <span>主题管理</span>
-        <div class="btn-row">
-          <button id="btnThemeManage" class="text-btn" type="button">安装 / 排序 / 导入</button>
         </div>
       </div>
-      <!-- v2.6.8f：随包主题补装入口 —— 只在「APK/安装目录里带了包但没装上」时露出。
-           安卓端「主题管理」整行是藏起来的，没有这一行用户遇到"主题包不见了"
-           就只剩卸载重装一条路。 -->
-      <div class="row hidden" id="rowThemeRepair">
-        <span>随包主题</span>
-        <div class="btn-row">
-          <button id="btnThemeRepair" class="text-btn" type="button">补装随包主题</button>
-        </div>
-      </div>
-      <!-- v2.6.9b：界面版本（安卓端）—— WearOS 版是纯 Java 原生界面（无 WebView），
-           没有 WebView 的设备由壳自动落到这套；有 WebView 时这里手动打开。 -->
-      <div class="row" id="rowWearUi">
-        <span>界面版本</span>
-        <div class="seg" id="uiModeSeg" role="group" aria-label="界面版本">
-          <button type="button" class="seg-btn" data-ui="touch" aria-pressed="true">触屏版</button>
-          <button type="button" class="seg-btn" data-ui="wear" aria-pressed="false">WearOS 版</button>
-        </div>
-      </div>
+      <div class="set-group" data-group="pers-mode">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>主题模式与字体</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
       <div class="row">
         <span>明暗模式</span>
         <div class="seg" id="appearanceSeg" role="group" aria-label="明暗模式">
@@ -747,8 +851,18 @@
       <p class="row-hint">开启后每次启动按日期挑一套主题，同一天内保持不变；手动换主题会覆盖当天结果</p>
         </section>
 
-        <section class="psec" id="secAbout">
+        </div>
+      </div>
+        </section>
+
+        <section class="psec hidden" id="secAbout">
           <h4 class="psec-title">关于</h4>
+      <div class="set-group is-open" data-group="about-info">
+        <button type="button" class="set-group-head" aria-expanded="true">
+          <span>应用信息</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
       <!-- 关于：作者 / 版本号（连点 20 次触发重置）/ 检测更新 / GitHub 链接 -->
       <div class="about" id="aboutBlock">
         <div class="about-head">
@@ -763,6 +877,14 @@
         </div>
       </div>
 
+        </div>
+      </div>
+      <div class="set-group is-open" data-group="about-update">
+        <button type="button" class="set-group-head" aria-expanded="true">
+          <span>更新与链接</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
       <!-- 更新通道（v2.6.9）：稳定版只比正式 release；预发布连 -beta 一起比。
            主进程按 channel 过滤 + 带预发布号的版本号比较（release > 同号 prerelease）。 -->
       <div class="row">
@@ -773,6 +895,31 @@
         </div>
       </div>
 
+        </div>
+      </div>
+      <div class="set-group" data-group="about-usage">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>使用统计</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
+      <!-- 使用统计（v2.5.0）：设置界面最最下面的纯文字榜，点开的每个快捷方式 +1 -->
+      <div class="row" id="rowUsage">
+        <span>使用统计</span>
+        <div class="usage-list" id="usageList"></div>
+      </div>
+
+        </div>
+      </div>
+      <div class="set-group" data-group="about-ci">
+        <button type="button" class="set-group-head" aria-expanded="false">
+          <span>电脑联动</span>
+          <svg class="ic set-group-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+        </button>
+        <div class="set-group-body">
+      <p class="row-hint">ClassIsland 自动化联动接口见「功能 → 基础与布局 → CI 联动」</p>
+        </div>
+      </div>
       <!-- 调试模式（v2.6.2）：长按版本号 1.2 秒解锁，默认隐藏。
            平台效果 = 让渲染层按指定平台跑（安卓会露出「主题风格」下拉；
            Linux/macOS 用于预览各平台差异）；调试台 = 环境/配置/主题实况；
@@ -802,7 +949,7 @@
         <!-- v2.7.0-beta2：更新包下载位置（留空 = 系统临时目录/FClassPal-updates） -->
         <div class="row">
           <span>下载位置</span>
-          <input type="text" id="setUpdateDir" placeholder="默认：系统临时目录" />
+          <input type="text" id="setUpdateDir" placeholder="默认：当前 exe 所在目录" />
         </div>
         <div class="row">
           <span></span>

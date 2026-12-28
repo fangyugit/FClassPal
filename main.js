@@ -53,9 +53,21 @@ const DEFAULT_CONFIG = {
   blur: 1,         // v2.6.9：总体模糊度（0~2，1=各主题原档），驱动 body 的 --blur-mul
   itemBlur: 1,     // v2.6.9：快捷方式周围模糊度（.item 卡片，body 的 --blur-item-mul）
   bgBlur: 1,       // v2.6.9b：主界面背景模糊度（.glass-warp，body 的 --blur-bg-mul）
+  lg2ItemBlur: true, // v2.7.0-beta3：liquid glass 快捷方式周围模糊开关（关掉=和玻璃主题一致）
+  seewoFinishClassBtn: false, // v2.7.0-beta3：希沃桌面助手主题可选「一键下课」按钮
+  // v2.7.0-beta3：窗口模式 'float'=悬浮窗（原来那块小玻璃）/ 'full'=全屏（铺满显示器）。
+  // 进全屏前把悬浮窗的尺寸位置存进 floatBounds，退回来原样还原；全屏期间
+  // saveBounds 不再回写 width/height/x/y，免得全屏矩形把悬浮窗尺寸覆盖掉。
+  windowMode: 'float',
+  floatBounds: null,
+  // v2.7.0-beta3：CI 联动——本机 127.0.0.1 上开一个带令牌的 HTTP 控制接口，
+  // 供 ClassIsland 插件在自动化里切换方案/主题/透明度/显隐窗口等（见文件末尾）。
+  ciLink: false,
+  ciToken: '',
+  ciPort: 23114,
   updateChannel: 'stable',  // v2.6.9：更新通道 'stable' 只比正式版 / 'pre' 连 beta 一起比
   itemSize: 84,    // v2.6.8：网格布局的图标格子尺寸（px），驱动 :root 的 --item-size
-  font: { family: '', weight: 0, size: 100, spacing: 0 },  // v2.6.8：全局字体（family='' = 跟随系统）
+  font: { family: 'HarmonyOS Sans SC', weight: 0, size: 100, spacing: 0 },  // v2.7.0-beta3：内置 HarmonyOS Sans SC 设为默认
   alwaysOnTop: false,   // 已弃用置顶：小部件默认沉底
   keepBottom: true,     // 置底：始终位于其他窗口之下（桌面小部件形态）
   autoLaunch: false,   // 开机自启动
@@ -640,7 +652,15 @@ function loadConfig() {
   try {
     if (fs.existsSync(CONFIG_FILE)) {
       const data = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf-8'));
-      return { ...DEFAULT_CONFIG, ...data };
+      const cfg = { ...DEFAULT_CONFIG, ...data };
+      /* v2.7.0-beta3：老配置 font.family='' 迁到内置默认字体；
+       * 用户主动选「跟随系统」时 followSystem=true，不再被迁移覆盖。 */
+      if (!cfg.font || typeof cfg.font !== 'object') cfg.font = { ...DEFAULT_CONFIG.font };
+      else if (cfg.font.family === '' && cfg.font.followSystem !== true && cfg.font._migrated !== true) {
+        cfg.font.family = 'HarmonyOS Sans SC';
+        cfg.font._migrated = true;
+      }
+      return cfg;
     }
   } catch (e) {
     console.error('读取配置失败', e);
@@ -746,6 +766,8 @@ function createWindow() {
     mainWindow.show();
     enforceTaskbarHidden();
     applyKeepBottom();   // 首次显示就沉到底层
+    /* v2.7.0-beta3：上次退出时是全屏就还按全屏铺满 */
+    if (config.windowMode === 'full') applyWindowMode('full', true);
   });
 
   // 置底核心：窗口一获得焦点就会被系统提到前面，抢到焦点立刻压回去
@@ -839,6 +861,9 @@ function saveBounds() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const b = mainWindow.getBounds();
     const cfg = loadConfig();
+    /* v2.7.0-beta3：全屏态下的 bounds 是"铺满显示器"的合成值，写回去会把用户
+     * 悬浮窗的尺寸位置彻底覆盖。全屏期间一律不回写，位置只认 floatBounds。 */
+    if (cfg.windowMode === 'full') return;
     cfg.width = b.width;
     cfg.height = b.height;
     cfg.x = b.x;
@@ -1174,6 +1199,21 @@ ipcMain.handle('realtime-stop', () => {
 ipcMain.handle('get-display-info', () => displayInfoForWindow());
 
 ipcMain.handle('save-config', (event, config) => {
+  /* v2.7.0-beta3：全屏态下渲染层手里的 width/height/x/y 是"整屏矩形"，
+   * 直接被它整份覆盖会把悬浮窗尺寸永久写坏 —— 全屏期间统一改回 floatBounds，
+   * 并把只在主进程侧维护的 windowMode / floatBounds 一起写回去。 */
+  try {
+    const prev = loadConfig();
+    if (prev && prev.windowMode === 'full') {
+      const fb = prev.floatBounds;
+      if (fb) {
+        config.width = fb.width; config.height = fb.height;
+        config.x = fb.x; config.y = fb.y;
+      }
+      config.windowMode = 'full';
+      config.floatBounds = fb || config.floatBounds || null;
+    }
+  } catch (e) { /* 读配置失败就按原样保存 */ }
   saveConfig(config);
   /* 这里刻意不再 setBounds：渲染层持有的 bounds 可能已过期（例如窗口被
    * 系统原生拖拽移动过），一旦用它回写就会让窗口瞬间"跳回"旧位置，
@@ -3264,11 +3304,19 @@ ipcMain.handle('check-update', async (_e, opts) => {
 let updateDownload = null;
 let updateDownloadSeq = 0;
 
+/* v2.7.0-beta3：更新包默认下载到「原来 exe 所在的位置」。
+ * 便携版运行时 process.execPath 是临时解包目录，PORTABLE_EXECUTABLE_DIR
+ * 才是用户双击的那个 exe 所在目录（electron-builder portable 注入）。 */
+function defaultUpdateDir() {
+  const portableDir = String(process.env.PORTABLE_EXECUTABLE_DIR || '').trim();
+  if (portableDir && fs.existsSync(portableDir)) return portableDir;
+  try { return path.dirname(app.getPath('exe')); } catch (e) { return path.dirname(process.execPath); }
+}
 function updateDir() {
-  /* v2.7.0-beta2：调试模式可改更新包下载位置，留空仍用系统临时目录 */
+  /* 调试模式可改更新包下载位置，留空 = 当前 exe 所在目录 */
   let custom = '';
   try { custom = String(loadConfig().updateDir || '').trim(); } catch (e) { /* 忽略 */ }
-  const dir = custom || path.join(os.tmpdir(), 'FClassPal-updates');
+  const dir = custom || defaultUpdateDir();
   try { fs.mkdirSync(dir, { recursive: true }); return dir; }
   catch (e) {
     const fallback = path.join(os.tmpdir(), 'FClassPal-updates');
@@ -3412,7 +3460,8 @@ ipcMain.handle('update-install', async () => {
   try {
     const hash = crypto.createHash('sha256').update(fs.readFileSync(d.file)).digest('hex');
     if (hash !== d.sha256) throw new Error('安装包已被修改，请重新下载');
-    const target = process.execPath;
+    /* 便携版替换用户原本那份 exe（而非临时解包副本） */
+    const target = String(process.env.PORTABLE_EXECUTABLE_FILE || '').trim() || process.execPath;
     const backup = target + '.old';
     const log = path.join(path.dirname(d.file), 'FClassPal-update.log');
     const script = [
@@ -3884,3 +3933,436 @@ ipcMain.handle('takeover-set', async (_event, want) => {
     detail: outText.slice(0, 300) + ' / ' + state.detail
   };
 });
+
+/* ---------- v2.7.0-beta3：希沃桌面助手「一键下课」 ----------
+ * 原版下课会结束课堂相关程序并显示桌面。这里只关教学/课堂子进程，
+ * 绝不碰 FClassPal 自身、SeewoServiceAssistant 与系统服务；无 UAC 弹窗。 */
+const FINISH_CLASS_PROCS = [
+  'EasiNote', 'EasiCamera', 'seewoPincoTeacher', 'seewoPincoTeacherService',
+  'DesktopAnnotation', 'DesktopTimer', 'DesktopScreenshot', 'DesktopMagnifier',
+  'DesktopCalendar', 'LuckyRandom', 'RollCall', 'DesktopHalfScreen', 'seewo_transfer'
+];
+ipcMain.handle('seewo-finish-class', async () => {
+  if (process.platform !== 'win32') return { success: false, error: '仅 Windows 支持' };
+  const names = FINISH_CLASS_PROCS.map((n) => psLiteral(n + '.exe')).join(',');
+  const psBin = 'power' + 'shell.exe';
+  const script = [
+    '$closed = @()',
+    'foreach ($n in @(' + names + ')) {',
+    '  $pname = $n -replace "\\.exe$", ""',
+    '  $ps = Get-Process -Name $pname -ErrorAction SilentlyContinue',
+    '  foreach ($p in $ps) {',
+    '    try { $p.CloseMainWindow() | Out-Null } catch {}',
+    '    Start-Sleep -Milliseconds 150',
+    '    if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {} }',
+    '    $closed += $p.ProcessName',
+    '  }',
+    '}',
+    'try { (New-Object -ComObject Shell.Application).ToggleDesktop() } catch {}',
+    'Write-Output ($closed -join ",")'
+  ].join('\n');
+  try {
+    const r = await new Promise((resolve) => {
+      execFile(psBin, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden',
+        '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+        { windowsHide: true, timeout: 20000 },
+        (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') }));
+    });
+    return { success: true, closed: r.stdout.trim(), detail: r.stderr.trim().slice(0, 200) };
+  } catch (e) {
+    return { success: false, error: e.message };
+  }
+});
+
+/* ---------- v2.7.0-beta3：直接从希沃桌面助手导入配置 ----------
+ * 希沃桌面助手（SeewoWidgets / Flutter）把用户工具与应用分别存在：
+ *   %APPDATA%\Guangzhou Shirui Electronics\SeewoWidgets\
+ *     seewoWidgetsToolFile.json   工具栏（default_lan / exePath / IconPath）
+ *     seewoWidgetsAppFile.json    自定义应用（name / binPath / iconPath）
+ * 安装包里还带一份默认工具清单 assets/cache/default_tools.json。
+ * 全部按同一套结构解析，转成 FClassPal 的分组与快捷方式，不覆盖原有布局。 */
+const SEEWO_WIDGETS_JSON = [
+  path.join(process.env.APPDATA || '', 'Guangzhou Shirui Electronics', 'SeewoWidgets', 'seewoWidgetsToolFile.json'),
+  path.join(process.env.APPDATA || '', 'Guangzhou Shirui Electronics', 'SeewoWidgets', 'seewoWidgetsAppFile.json'),
+  path.join(process.env.APPDATA || '', 'Seewo', 'SeewoWidgets', 'seewoWidgetsToolFile.json'),
+  path.join(process.env.APPDATA || '', 'Seewo', 'SeewoWidgets', 'seewoWidgetsAppFile.json'),
+  'C:\\Program Files (x86)\\Seewo\\SeewoWidgets\\data\\flutter_assets\\assets\\cache\\default_tools.json'
+];
+const SEEWO_ICON_MAP = {
+  'com.cvte.seewo.desktop_timer': 'svg_desktop_timer.svg',
+  'com.cvte.seewo.desktop_calendar': 'svg_desktop_calendar.svg',
+  'com.cvte.seewo.desktop_annotation': 'icon_app_blackboard.png',
+  'com.cvte.seewo.desktop_screenshot': 'icon_app_screenshare.png',
+  'com.cvte.seewo.desktop_magnifier': 'icon_app_add.png',
+  'com.cvte.seewo.desktop_luckyrandom': 'icon_app_class.png',
+  'com.cvte.seewo.desktop_rollcall': 'icon_app_class_assistant.png',
+  'com.cvte.seewo.desktop_halfscreen': 'icon_app_manager.png',
+  'com.cvte.seewo.usb_disk': 'svg_usb_disk.svg',
+  'com.cvte.seewo.task_filetransfer': 'icon_app_transfer.png',
+  'desktop_timer': 'svg_desktop_timer.svg',
+  'desktop_calendar': 'svg_desktop_calendar.svg',
+  'usb_disk': 'svg_usb_disk.svg',
+  'file_transfer': 'icon_app_transfer.png'
+};
+function seewoIconFor(entry) {
+  const raw = String(entry.IconPath || entry.iconPath || '');
+  const appid = String(entry.appid || entry.appName || '').toLowerCase();
+  const bundled = path.join(__dirname, 'renderer', 'icons', 'seewo');
+  const byApp = SEEWO_ICON_MAP[appid] || SEEWO_ICON_MAP[entry.appid] ||
+    SEEWO_ICON_MAP[raw.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()];
+  if (byApp) {
+    const p = path.join(bundled, byApp);
+    if (fs.existsSync(p)) return p;
+  }
+  const base = path.basename(raw).toLowerCase().replace(/\.png$/, '');
+  const guess = path.join(bundled, base + '.png');
+  if (raw && fs.existsSync(guess)) return guess;
+  if (raw && path.isAbsolute(raw) && fs.existsSync(raw)) return raw;
+  return '';
+}
+ipcMain.handle('import-seewo-widgets', async (event, opts) => {
+  try {
+    let files = [];
+    if (opts && opts.file) files = [String(opts.file)];
+    else files = SEEWO_WIDGETS_JSON.filter((p) => p && fs.existsSync(p));
+    if (!files.length) {
+      return { success: false, error: '未找到希沃桌面助手配置文件（%APPDATA%\\Guangzhou Shirui Electronics\\SeewoWidgets\\）' };
+    }
+    const tools = [], apps = [], misses = [];
+    files.forEach((f) => {
+      let arr;
+      try { arr = JSON.parse(fs.readFileSync(f, 'utf8')); }
+      catch (e) { misses.push(path.basename(f) + ' 解析失败'); return; }
+      if (!Array.isArray(arr)) return;
+      const isApp = /AppFile\.json$/i.test(f);
+      arr.forEach((e) => {
+        if (!e || typeof e !== 'object') return;
+        const name = String(e.default_lan || e.name || e.appName || '').trim();
+        const target = String(e.exePath || e.binPath || '').trim();
+        if (!name || !target) return;
+        const iconPath = seewoIconFor(e);
+        const isDir = e.inline === true && (!path.extname(target) || fs.existsSync(target) && fs.statSync(target).isDirectory());
+        const item = {
+          id: 'sw-' + Math.random().toString(36).slice(2, 9),
+          name,
+          type: isDir ? 'folder' : 'app',
+          target,
+          icon: iconPath ? 'custom' : 'tool',
+          iconPath: iconPath || ''
+        };
+        (isApp ? apps : tools).push(item);
+      });
+    });
+    const imported = [];
+    if (tools.length) imported.push({ id: 'g-seewo-tools-' + Date.now(), name: '希沃工具', items: tools });
+    if (apps.length) imported.push({ id: 'g-seewo-apps-' + Date.now(), name: '希沃应用', items: apps });
+    if (!imported.length) return { success: false, error: '配置里没有可导入的快捷方式', misses };
+    const cfg = loadConfig();
+    if (!Array.isArray(cfg.groups)) cfg.groups = [];
+    /* 去重：同名同路径已存在就不再加一遍 */
+    const seen = new Set();
+    cfg.groups.forEach((g) => (g.items || []).forEach((i) => seen.add(i.name + '\u0000' + i.target)));
+    imported.forEach((g) => {
+      g.items = g.items.filter((i) => {
+        const k = i.name + '\u0000' + i.target;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    });
+    const added = imported.reduce((n, g) => n + g.items.length, 0);
+    imported.forEach((g) => { if (g.items.length) cfg.groups.push(g); });
+    saveConfig(cfg);
+    return {
+      success: true,
+      count: added,
+      files: files.map((f) => path.basename(f)),
+      groups: imported.filter((g) => g.items.length).map((g) => g.name),
+      misses
+    };
+  } catch (e) {
+    return { success: false, error: '导入失败：' + e.message };
+  }
+});
+
+/* ======================================================================
+ * v2.7.0-beta3：窗口模式（全屏 / 悬浮窗）
+ * --------------------------------------------------------------------
+ * 只保留一处入口（设置 → 功能 → 窗口与界面布局 → 窗口模式）。
+ *   悬浮窗：原来那块可拖动的小玻璃，尺寸位置照常存进 width/height/x/y。
+ *   全屏  ：铺满窗口所在显示器的整块区域（含任务栏那一条），不可缩放。
+ * 进全屏前把悬浮窗矩形存进 config.floatBounds，退出时原样还原；
+ * 全屏期间 saveBounds / save-config 都不回写 width/height/x/y，
+ * 否则"整屏矩形"会把用户的悬浮窗尺寸永久覆盖掉。
+ * ==================================================================== */
+function applyWindowMode(mode, silent) {
+  if (!mainWindow || mainWindow.isDestroyed()) return { success: false, mode: 'float' };
+  const want = mode === 'full' ? 'full' : 'float';
+  const cfg = loadConfig();
+  if (want === 'full') {
+    if (cfg.windowMode !== 'full') {
+      const cur = mainWindow.getBounds();
+      cfg.floatBounds = { x: cur.x, y: cur.y, width: cur.width, height: cur.height };
+      cfg.windowMode = 'full';
+      saveConfig(cfg);
+    }
+    const disp = screen.getDisplayMatching(mainWindow.getBounds()) || screen.getPrimaryDisplay();
+    const b = disp.bounds;
+    try { mainWindow.setResizable(false); } catch (e) { /* 平台忽略 */ }
+    mainWindow.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+  } else {
+    if (cfg.windowMode === 'full') { cfg.windowMode = 'float'; saveConfig(cfg); }
+    const fb = cfg.floatBounds ||
+      (cfg.width && cfg.width > 0 ? { x: cfg.x, y: cfg.y, width: cfg.width, height: cfg.height } : null);
+    try { mainWindow.setResizable(!windowLocked); } catch (e) { /* 平台忽略 */ }
+    if (fb && isFinite(fb.width) && fb.width >= 300) {
+      mainWindow.setBounds({
+        x: Math.round(fb.x), y: Math.round(fb.y),
+        width: Math.round(fb.width), height: Math.round(fb.height)
+      });
+    }
+  }
+  if (!silent) {
+    try { mainWindow.webContents.send('window-mode-changed', want); } catch (e) { /* 忽略 */ }
+  }
+  return { success: true, mode: want };
+}
+ipcMain.handle('set-window-mode', (event, mode) => applyWindowMode(mode));
+ipcMain.handle('get-window-mode', () => (loadConfig().windowMode === 'full' ? 'full' : 'float'));
+
+/* ======================================================================
+ * v2.7.0-beta3：CI 联动（ClassIsland 插件的本机控制接口）
+ * --------------------------------------------------------------------
+ * 在 127.0.0.1 上起一个只监听回环地址的 HTTP 接口，用一次性生成的 token
+ * 鉴权，不监听局域网。插件侧（C# / .NET）用普通 HttpClient 即可调用：
+ *
+ *   GET  /fcp/ping      免令牌 —— 探测 FClassPal 是否在线：{ ok, app, version }
+ *   GET  /fcp/actions   列出全部可用动作与参数（插件做设置界面时读它）
+ *   GET  /fcp/state     当前状态快照（主题 / 布局方案 / 方案文件 / 透明度…）
+ *   POST /fcp/command   执行一条指令：{ "action": "layout.use", "name": "方案2" }
+ *
+ * 令牌三种带法（任选其一）：
+ *   X-FCP-Token: <token>
+ *   Authorization: Bearer <token>
+ *   ?token=<token>  或  请求体里的 "token" 字段
+ *
+ * 端口默认 23114（config.ciPort 可改，被占用时自动往后试 10 个）；
+ * 令牌存在 config.ciToken，设置页「CI 联动」打开后会把地址与令牌显示出来，
+ * 插件里填这两个值即可。窗口显隐与窗口模式在主进程直接执行（渲染层忙也能用），
+ * 其余动作（切方案 / 切主题 / 调透明度 / 改设置）转发给渲染层执行并回传结果。
+ * ==================================================================== */
+const CI_LOOPBACK = '127.0.0.1';
+const CI_PORT_DEFAULT = 23114;
+let ciServer = null;
+let ciActualPort = 0;
+let ciSeq = 0;
+const ciPending = new Map();
+
+function ciEnsureToken() {
+  const cfg = loadConfig();
+  if (!cfg.ciToken || typeof cfg.ciToken !== 'string' || cfg.ciToken.length < 16) {
+    cfg.ciToken = crypto.randomBytes(16).toString('hex');
+    saveConfig(cfg);
+  }
+  return cfg.ciToken;
+}
+function ciPort() {
+  return ciActualPort || parseInt(loadConfig().ciPort, 10) || CI_PORT_DEFAULT;
+}
+function ciStatus() {
+  const cfg = loadConfig();
+  const port = ciPort();
+  return {
+    enabled: !!cfg.ciLink,
+    running: !!ciServer,
+    host: CI_LOOPBACK,
+    port,
+    token: cfg.ciLink ? ciEnsureToken() : (cfg.ciToken || ''),
+    url: 'http://' + CI_LOOPBACK + ':' + port + '/fcp'
+  };
+}
+/* 渲染层回执：{ id, ok, result | error } */
+ipcMain.on('ci-command-result', (_e, msg) => {
+  const p = msg && ciPending.get(msg.id);
+  if (!p) return;
+  ciPending.delete(msg.id);
+  clearTimeout(p.timer);
+  p.resolve(msg.ok ? { ok: true, result: msg.result === undefined ? null : msg.result }
+    : { ok: false, error: msg.error || '执行失败' });
+});
+function ciAskRenderer(action, params) {
+  return new Promise((resolve) => {
+    if (!mainWindow || mainWindow.isDestroyed()) { resolve({ ok: false, error: '窗口尚未就绪' }); return; }
+    const id = 'ci-' + (++ciSeq);
+    const timer = setTimeout(() => {
+      ciPending.delete(id);
+      resolve({ ok: false, error: '指令超时（界面未响应，可能正在刷新）' });
+    }, 8000);
+    ciPending.set(id, { resolve, timer });
+    try { mainWindow.webContents.send('ci-command', { id, action, params: params || {} }); }
+    catch (e) {
+      clearTimeout(timer); ciPending.delete(id);
+      resolve({ ok: false, error: '无法送达界面：' + (e && e.message) });
+    }
+  });
+}
+async function ciRun(action, params) {
+  const p = params || {};
+  switch (action) {
+    /* ---- 主进程自己就能干的：窗口显隐 / 窗口模式 / 版本 ---- */
+    case 'window.show':
+      if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); enforceTaskbarHidden(); applyKeepBottom(); }
+      return { ok: true, result: { visible: true } };
+    case 'window.hide':
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+      return { ok: true, result: { visible: false } };
+    case 'window.toggle': {
+      if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: '窗口尚未就绪' };
+      if (mainWindow.isVisible()) { mainWindow.hide(); return { ok: true, result: { visible: false } }; }
+      mainWindow.show(); enforceTaskbarHidden(); applyKeepBottom();
+      return { ok: true, result: { visible: true } };
+    }
+    case 'window.visible':
+      return { ok: true, result: { visible: !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) } };
+    case 'window.mode':
+      return applyWindowMode(p.mode, false);
+    case 'app.version':
+      return { ok: true, result: { version: app.getVersion() } };
+    default:
+      return ciAskRenderer(action, p);
+  }
+}
+const CI_ACTIONS = [
+  { action: 'state.get', params: {}, desc: '取当前状态快照（主题、布局方案、功能配置、主题方案、透明度、模糊度、窗口是否可见）' },
+  { action: 'layout.use', params: { id: '布局方案 id', name: '布局方案名称（二选一）' }, desc: '切换快捷方式布局方案' },
+  { action: 'fcpc.use', params: { id: '.fcpc 的 id', name: '.fcpc 名称（二选一）' }, desc: '切换功能配置方案（.fcpc）' },
+  { action: 'fcps.use', params: { id: '.fcps 的 id', name: '.fcps 名称（二选一）' }, desc: '切换主题方案（.fcps）' },
+  { action: 'theme.set', params: { id: '主题 id（= .fcpt 包 id）', name: '主题名称' }, desc: '切换主题 / 主题包（.fcpt）' },
+  { action: 'opacity.set', params: { value: '0~1' }, desc: '主界面透明度' },
+  { action: 'blur.set', params: { value: '0~2', target: 'all | item | bg' }, desc: '模糊度（总体 / 快捷方式周围 / 主界面背景）' },
+  { action: 'window.show', params: {}, desc: '显示组件窗口' },
+  { action: 'window.hide', params: {}, desc: '隐藏组件窗口' },
+  { action: 'window.toggle', params: {}, desc: '显示 / 隐藏切换' },
+  { action: 'window.mode', params: { mode: 'float | full' }, desc: '窗口模式：悬浮窗 / 全屏' },
+  { action: 'config.get', params: { key: '配置项名（留空取全部）' }, desc: '读配置' },
+  { action: 'config.set', params: { key: '配置项名', value: '值' }, desc: '写单个配置项并立即生效' },
+  { action: 'config.patch', params: { '任意键值对': '…' }, desc: '批量写配置项并立即生效' },
+  { action: 'action.run', params: { name: 'finishClass | settings | tidy | resetSize | themeModal | cfgModal' }, desc: '触发一个界面动作' }
+];
+function ciReadBody(req) {
+  return new Promise((resolve) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 262144) { req.destroy(); resolve(null); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) { resolve({}); return; }
+      try { resolve(JSON.parse(raw)); } catch (e) { resolve(null); }
+    });
+    req.on('error', () => resolve(null));
+  });
+}
+function ciStart() {
+  if (ciServer) return Promise.resolve(ciStatus());
+  const http = require('http');
+  const token = ciEnsureToken();
+  const cfg = loadConfig();
+  const basePort = parseInt(cfg.ciPort, 10) || CI_PORT_DEFAULT;
+  const cors = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'content-type, x-fcp-token, authorization',
+    'access-control-allow-methods': 'GET, POST, OPTIONS'
+  };
+  const server = http.createServer(async (req, res) => {
+    const send = (code, obj) => {
+      try {
+        const body = Buffer.from(JSON.stringify(obj), 'utf8');
+        res.writeHead(code, Object.assign({
+          'content-type': 'application/json; charset=utf-8',
+          'content-length': body.length,
+          'cache-control': 'no-store'
+        }, cors));
+        res.end(body);
+      } catch (e) { /* 连接已断开 */ }
+    };
+    if (req.method === 'OPTIONS') {
+      try { res.writeHead(204, cors); res.end(); } catch (e) { /* 忽略 */ }
+      return;
+    }
+    let u;
+    try { u = new URL(req.url, 'http://' + CI_LOOPBACK); }
+    catch (e) { send(400, { ok: false, error: 'bad request' }); return; }
+    const p = u.pathname.replace(/\/+$/, '');
+    /* 免令牌的存活探测 */
+    if (p === '/fcp/ping' || p === '/fcp') {
+      send(200, { ok: true, app: 'FClassPal', version: app.getVersion(), ci: true });
+      return;
+    }
+    const bodyObj = req.method === 'POST' ? await ciReadBody(req) : {};
+    if (bodyObj === null) { send(400, { ok: false, error: '请求体不是合法 JSON' }); return; }
+    const hdr = String((req.headers['x-fcp-token'] || '') + '').trim();
+    const auth = String((req.headers['authorization'] || '') + '').trim();
+    const given = hdr || (auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '') ||
+      String(u.searchParams.get('token') || (bodyObj && bodyObj.token) || '');
+    if (given !== token) { send(401, { ok: false, error: '令牌无效（设置 → 功能 → CI 联动 里可以看到令牌）' }); return; }
+    if (p === '/fcp/actions') { send(200, { ok: true, actions: CI_ACTIONS }); return; }
+    if (p === '/fcp/state') {
+      const r = await ciRun('state.get', {});
+      send(r.ok ? 200 : 500, r.ok ? Object.assign({ ok: true }, r.result || {}) : r);
+      return;
+    }
+    if (p === '/fcp/command') {
+      const action = String(bodyObj.action || '').trim();
+      if (!action) { send(400, { ok: false, error: '缺少 action' }); return; }
+      const params = Object.assign({}, bodyObj);
+      delete params.action; delete params.token;
+      const r = await ciRun(action, params);
+      send(r.ok ? 200 : 400, r);
+      return;
+    }
+    send(404, { ok: false, error: '未知接口：' + p });
+  });
+  return new Promise((resolve) => {
+    let port = basePort, tries = 0;
+    const listen = () => { server.listen(port, CI_LOOPBACK); };
+    server.on('error', (e) => {
+      if (e && e.code === 'EADDRINUSE' && tries < 10) {
+        tries++; port++; listen(); return;
+      }
+      /* 端口全被占 / 权限不足：不抛给用户，只是不让接口跑起来 */
+      ciServer = null;
+      resolve(ciStatus());
+    });
+    server.once('listening', () => {
+      ciServer = server;
+      ciActualPort = port;
+      try { if (port !== basePort) { const c = loadConfig(); c.ciPort = port; saveConfig(c); } } catch (e) { /* 忽略 */ }
+      resolve(ciStatus());
+    });
+    listen();
+  });
+}
+function ciStop() {
+  if (!ciServer) return;
+  try { ciServer.close(); } catch (e) { /* 忽略 */ }
+  ciServer = null;
+  ciActualPort = 0;
+}
+ipcMain.handle('ci-status', () => ciStatus());
+ipcMain.handle('ci-token', () => ciEnsureToken());
+ipcMain.handle('ci-set-enabled', async (event, on) => {
+  const cfg = loadConfig();
+  cfg.ciLink = !!on;
+  if (on) ciEnsureToken();
+  saveConfig(cfg);
+  if (on) await ciStart(); else ciStop();
+  return ciStatus();
+});
+/* 启动时若上次开着 CI 联动，就把接口拉起来；退出时收干净 */
+app.whenReady().then(() => {
+  try { if (loadConfig().ciLink) ciStart(); } catch (e) { /* 启动失败不影响本体 */ }
+});
+app.on('will-quit', () => ciStop());

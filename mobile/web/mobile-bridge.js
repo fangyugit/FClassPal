@@ -27,7 +27,7 @@
 
   var MOBILE_KEY = 'fclasspal-mobile-config';
   var FALLBACK_ACCENT = '#6750A4';   // 与桌面版 DEFAULT_CONFIG.accentColor 一致
-  var APP_VERSION = '2.7.0-beta2';
+  var APP_VERSION = '2.7.0-beta3';
 
   /* ---------------------------------------------------------------- 原生插件 */
   function plugin() {
@@ -822,6 +822,8 @@
     /* v2.7.0-beta1：接管希沃管家助手是 Windows 注册表能力，安卓端不支持 */
     takeoverStatus: function () { return Promise.resolve({ supported: false, enabled: false, detail: '安卓版不支持' }); },
     setTakeoverSeewo: function () { return Promise.resolve({ success: false, error: '安卓版不支持' }); },
+    seewoFinishClass: function () { return Promise.resolve({ success: false, error: '安卓版不支持' }); },
+    importSeewoWidgets: function () { return Promise.resolve({ success: false, error: '安卓版不支持' }); },
     /* v2.7.0-beta2：方案库管理是桌面端能力，安卓端用 SAF 导出/导入 */
     packList: function () { return Promise.resolve({ success: true, supported: false, items: [] }); },
     packSave: function () { return Promise.resolve({ success: false, error: '安卓版请使用「导出」保存方案' }); },

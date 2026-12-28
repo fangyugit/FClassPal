@@ -2,7 +2,7 @@
 
 > FClassPal是一个主要为班级大屏打造的桌面快捷方式启动器小部件 可用于替代希沃管家助手/桌面助手
 
-![平台](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android%20%C2%B7%20WearOS-blue) ![Electron](https://img.shields.io/badge/Electron-31-47848F) ![测试](https://img.shields.io/badge/tests-1008%20assertions-brightgreen) ![版本](https://img.shields.io/badge/version-2.7.0--beta2-orange) ![许可](https://img.shields.io/badge/license-MIT-lightgrey)
+![平台](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android%20%C2%B7%20WearOS-blue) ![Electron](https://img.shields.io/badge/Electron-31-47848F) ![测试](https://img.shields.io/badge/tests-1008%20assertions-brightgreen) ![版本](https://img.shields.io/badge/version-2.7.0--beta3-orange) ![许可](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **FClassPal**是一个常驻桌面的启动器小部件，用于替代希沃管家助手/桌面助手 把常用的应用、文件、文件夹和网页钉在桌面一角，顺手管理 U 盘的弹出。无任务栏图标——右键或长按唤醒菜单，其余时间安静地贴在桌面上。
 
@@ -53,9 +53,10 @@
 - **安卓内置全部主题 + 批量导入**（v2.6.6）：13 套主题包全部随包装好即用；
   导入时可一次勾选多个 `.fcpt`，坏包不连累其它包，失败原因逐条报出
 
-## 内置六套皮肤 + 可安装主题包
+## 内置八套皮肤 + 可安装主题包
 
-从 v2.5.0 起，应用本体只带内置皮肤（v2.6.5 起六套），其余主题以 `.fcpt` **主题包**独立分发
+从 v2.5.0 起，应用本体只带内置皮肤（v2.6.5 起六套，v2.7.0-beta3 起八套——
+多了 `仿希沃管家助手` 与 `仿希沃桌面助手` 两套，后者可选开「一键下课」按钮），其余主题以 `.fcpt` **主题包**独立分发
 （[FClassPal-theme](https://github.com/fangyugit/FClassPal-theme) 仓库提供规范、
 示例与下载）。桌面安装包的 `themes/` 目录**随附三丽鸥角色的 8 套**，可在主题管理里一键
 离线安装（**安卓安装包内置全部 13 套**，装好即用）；另外 5 套（洛天依 / 乐正绫 /
@@ -69,6 +70,42 @@
 
 ![icon-look](docs/screenshots/icon-look.png)
 
+
+## CI 联动（ClassIsland 插件接口）
+
+设置 → 功能 → 局域网与联动 → **CI 联动** 打开后，FClassPal 在本机 `127.0.0.1:23114`
+起一个只监听回环地址的 HTTP 接口，供 [ClassIsland](https://docs.classisland.tech/) 的
+自动化在中控时联动。开关下方会直接显示**接口地址**与**令牌**，插件里填这两个值即可。
+完整的对接说明（含 C# 示例与命令行自测）见 [docs/CI-LINK.md](docs/CI-LINK.md)。
+
+| 接口 | 令牌 | 作用 |
+|---|---|---|
+| `GET /fcp/ping` | 不需要 | 探测是否在线：`{ ok, app, version }` |
+| `GET /fcp/actions` | 需要 | 列出全部动作与参数（做插件设置界面时读它） |
+| `GET /fcp/state` | 需要 | 当前状态快照（主题、布局方案、`.fcpc`/`.fcps`、透明度、模糊度、窗口模式） |
+| `POST /fcp/command` | 需要 | 执行指令：`{ "action": "layout.use", "name": "方案2" }` |
+
+令牌三种带法任选：请求头 `X-FCP-Token: <token>`、`Authorization: Bearer <token>`、
+或 `?token=<token>` / 请求体里的 `token` 字段。
+
+可用动作：
+
+| action | 参数 | 说明 |
+|---|---|---|
+| `layout.use` | `id` 或 `name` | 切换快捷方式布局方案 |
+| `fcpc.use` | `id` 或 `name` | 切换功能配置方案（`.fcpc`） |
+| `fcps.use` | `id` 或 `name` | 切换主题方案（`.fcps`） |
+| `theme.set` | `id` 或 `name` | 切换主题 / 主题包（`.fcpt`） |
+| `opacity.set` | `value` 0~1 | 主界面透明度 |
+| `blur.set` | `value` 0~2、`target` = `all`/`item`/`bg` | 模糊度 |
+| `window.show` / `window.hide` / `window.toggle` | — | 显示 / 隐藏 / 切换窗口 |
+| `window.mode` | `mode` = `float`/`full` | 悬浮窗 / 全屏 |
+| `state.get` | — | 取状态快照 |
+| `config.get` / `config.set` / `config.patch` | `key`、`value`（`patch` 直接给键值对） | 读写任意配置项并立即生效 |
+| `action.run` | `name` = `finishClass`/`settings`/`tidy`/`resetSize`/`themeModal`/`cfgModal` | 触发界面动作 |
+
+窗口显隐与窗口模式在**主进程**直接执行（界面正在刷新也能用），其余动作转发给界面执行并回传结果；
+端口被占用时自动往后试 10 个。接口**不监听局域网**，关闭开关即停。
 
 ## 技术要点
 
