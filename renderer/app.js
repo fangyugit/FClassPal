@@ -191,7 +191,7 @@ const API = window.widgetAPI || (function () {
     getEnv: () => Promise.resolve({ transparent: true, platform: 'browser', release: '0' }),
     // 关于界面：预览模式没有主进程，版本号给个占位；链接用新窗口模拟
     /* 预览模式的版本号：与 package.json 保持一致（_check.js 有同源断言，别让它漂） */
-    getAppVersion: () => Promise.resolve('2.7.0-beta3-2'),
+    getAppVersion: () => Promise.resolve('2.7.0-beta3-3'),
     openExternal: (url) => { window.open(url, '_blank'); return Promise.resolve(true); },
     /* v2.7.0-beta1：预览模式没有主进程，接管开关只回显不支持 */
     takeoverStatus: () => Promise.resolve({ supported: false, enabled: false, detail: '预览模式' }),

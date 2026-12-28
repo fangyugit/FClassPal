@@ -218,10 +218,6 @@
         <span id="lockBadge" class="lock-badge hidden" title="位置已锁定">
           <svg class="ic"><use href="#i-lock"/></svg>
         </span>
-        <!-- v2.7.0-beta3：希沃桌面助手主题可选「一键下课」按钮（效果同原版） -->
-        <button id="btnFinishClass" class="finish-class-btn hidden" type="button" title="一键下课">
-          <svg class="ic"><use href="#i-power"/></svg><span>一键下课</span>
-        </button>
       </div>
     </header>
 
@@ -242,6 +238,12 @@
         <span>插入U盘时勿推拉黑板</span>
       </div>
     </section>
+
+    <!-- v2.7.0-beta3-3：希沃桌面助手主题可选「一键下课」按钮（效果同原版）。
+         原版它在面板**右下角**，所以放 .widget 直属子元素 + 绝对定位，不再塞标题栏。 -->
+    <button id="btnFinishClass" class="finish-class-btn hidden" type="button" title="一键下课">
+      <svg class="ic"><use href="#i-power"/></svg><span>一键下课</span>
+    </button>
 
     <!-- 缩放手柄（右下角） -->
     <div id="resizeHandle" class="resize-handle" title="拖拽调整大小"></div>
@@ -560,7 +562,7 @@
         <button id="btnThemeQuickImport" class="text-btn" type="button" title="导入 .fcpt 主题包">导入</button>
       </div>
       <!-- v2.7.0-beta3-2：仿希沃外观就摆在主题里，这里给一句路标 -->
-      <p class="row-hint" id="themeSeewoHint">仿希沃外观：主题里选「管家助手」（rgba(0,0,0,.3) 深色半透 + 4px 圆角）或「希沃桌面助手」（白底 16px 圆角 + #1d70f2，可选一键下课）</p>
+      <p class="row-hint" id="themeSeewoHint">仿希沃外观：主题里选「管家助手」（rgba(0,0,0,.3) 深色半透 + 4px 圆角）或「希沃桌面助手」（黑色半透明 16px 圆角 + #1d70f2，一键下课在右下角）</p>
       <!-- 主题管理（v2.5.0）：本体只带五套内置皮肤，其余主题是 .fcpt 主题包。
            这里只管安装/导入/排序/删除，页面底部的弹窗承担全部管理操作。 -->
       <div class="row" id="rowThemeManage">

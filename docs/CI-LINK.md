@@ -30,7 +30,7 @@ FClassPal 2.7.0-beta3 起，设置 → 功能 → **CI 联动** 打开后，会�
 
 | 方法 | 路径 | 作用 | 返回 |
 |---|---|---|---|
-| GET | `/fcp/ping` | 存活探测 | `{ "ok": true, "app": "FClassPal", "version": "2.7.0-beta3-2", "ci": true }` |
+| GET | `/fcp/ping` | 存活探测 | `{ "ok": true, "app": "FClassPal", "version": "2.7.0-beta3-3", "ci": true }` |
 | GET | `/fcp/actions` | 列出全部动作与参数（做插件设置界面时读它） | `{ "ok": true, "actions": [ … ] }` |
 | GET | `/fcp/state` | 当前状态快照 | 见下 |
 | POST | `/fcp/command` | 执行一条指令，body = `{ "action": "...", 其它参数 }` | `{ "ok": true, "result": … }` 或 `{ "ok": false, "error": "…" }` |

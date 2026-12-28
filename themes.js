@@ -49,11 +49,12 @@ const BUILTIN = [
     desc: '中性表面 + 胶囊按钮 + 主色焦点环，圆角与控件沿用系统语言。' },
   /* v2.7.0-beta3-2：两套希沃仿制外观。数值照原版实现抄的（不是凭印象配色）：
    *   管家助手     = 希沃管家 1.6.7.4018 的 desktopAssistant（CSS 原文见 style.css 顶部注释）
-   *   希沃桌面助手 = SeewoWidgets（Flutter）的面板常量，品牌蓝 #1D70F2 */
+   *   希沃桌面助手 = SeewoWidgets（Flutter）的面板常量，品牌蓝 #1D70F2
+   * v2.7.0-beta3-3：桌面助手改为黑色半透明（原版白描边图标压在黑纱上）+ 一键下课挪到右下角。 */
   { id: 'seewoassistant', name: '管家助手', accent: '#3DA4FF', fixedPalette: false,
     desc: '仿希沃管家右下角桌面助手：rgba(0,0,0,.3) 深色半透、4px 圆角、48px 标题栏，磁贴 90×104 无卡片底。' },
   { id: 'seewowidgets', name: '希沃桌面助手', accent: '#1D70F2', fixedPalette: false,
-    desc: '仿希沃桌面助手：白底 16px 圆角面板、#1D70F2 品牌蓝、应用/小工具两区磁贴，可选一键下课。' },
+    desc: '仿希沃桌面助手：黑色半透明 16px 圆角面板、#1D70F2 品牌蓝白描边小工具，一键下课在右下角。' },
 ];
 const BUILTIN_IDS = BUILTIN.map((t) => t.id);
 

@@ -2142,18 +2142,35 @@ const checks = [
       const seg = css.slice(i, i + 700);
       return i > 0 && /background: transparent;/.test(seg) && /border: 0;/.test(seg) && /box-shadow: none;/.test(seg);
     })()],
-  ['v2.7.0-beta3-2: 希沃桌面助手 = SeewoWidgets 面板（白底 16px 圆角 + #1d70f2 圆标小工具）',
-    css.includes('body.theme-seewowidgets .widget { border-radius: 16px !important; }') &&
-    /body\.theme-seewowidgets \.glass-veil \{[\s\S]{0,120}?background: rgba\(255, 255, 255, 0\.95\);/.test(css) &&
-    /body\.theme-seewowidgets \.titlebar \{[\s\S]{0,160}?height: 48px;/.test(css) &&
-    /body\.theme-seewowidgets \.group-title \{[\s\S]{0,260}?font-size: 12px;/.test(css) &&
-    /body\.theme-seewowidgets #content \.item,[\s\S]{0,200}?min-height: calc\(88px \* var\(--item-scale, 1\)\);/.test(css) &&
-    /body\.theme-seewowidgets #content \.item-icon\.item-icon \{[\s\S]{0,220}?width: calc\(52px \* var\(--item-scale, 1\)\);/.test(css) &&
-    css.includes('body.theme-seewowidgets #content .item-icon.item-icon:not(:has(img))') &&
-    /body\.theme-seewowidgets #content \.item-icon\.item-icon:not\(:has\(img\)\) \{[\s\S]{0,160}?background: #1d70f2;/.test(css) &&
-    /body\.theme-seewowidgets #content \.item-name \{[\s\S]{0,160}?font-size: calc\(12px \* var\(--item-scale, 1\)\);/.test(css) &&
+  ['v2.7.0-beta3-3: 希沃桌面助手 = 黑色半透明面板（rgba(0,0,0,.42) 黑纱 + 16px 圆角）+ 白字 + #1d70f2',
+    css.includes('html body.theme-seewowidgets .widget { border-radius: 16px !important; }') &&
+    css.includes('html body.theme-seewowidgets .glass-veil {') &&
+    /html body\.theme-seewowidgets \.glass-veil \{[\s\S]{0,160}?background: rgba\(0, 0, 0, 0\.42\);/.test(css) &&
+    /html body\.theme-seewowidgets \.glass-veil \{[\s\S]{0,200}?border: 0;[\s\S]{0,60}?box-shadow: none;/.test(css) &&
+    /html body\.theme-seewowidgets \{[\s\S]{0,600}?--text: #ffffff;/.test(css) &&
+    /html body\.theme-seewowidgets \.titlebar \{[\s\S]{0,200}?height: 48px;/.test(css) &&
+    /html body\.theme-seewowidgets \.title-input \{[\s\S]{0,180}?color: #fff;/.test(css) &&
+    /html body\.theme-seewowidgets \.group-title \{[\s\S]{0,300}?font-size: 12px;/.test(css) &&
+    /html body\.theme-seewowidgets #content \.item,[\s\S]{0,220}?min-height: calc\(88px \* var\(--item-scale, 1\)\);/.test(css) &&
+    /html body\.theme-seewowidgets #content \.item-icon\.item-icon \{[\s\S]{0,260}?width: calc\(52px \* var\(--item-scale, 1\)\);/.test(css) &&
+    css.includes('html body.theme-seewowidgets #content .item-icon.item-icon:not(:has(img))') &&
+    /html body\.theme-seewowidgets #content \.item-icon\.item-icon:not\(:has\(img\)\) \{[\s\S]{0,160}?background: rgba\(255, 255, 255, 0\.16\);/.test(css) &&
+    /html body\.theme-seewowidgets #content \.item-name \{[\s\S]{0,200}?font-size: calc\(12px \* var\(--item-scale, 1\)\);/.test(css) &&
+    /* 上一版的白底/白面板补丁必须清干净（否则浅色模式下又白回去） */
+    !css.includes('background: rgba(255, 255, 255, 0.95);') &&
+    !css.includes('body.dark.theme-seewowidgets .glass-veil') &&
+    !css.includes('body.theme-seewowidgets .panel {') &&
     app.includes("seewowidgets: '#1D70F2'") &&
     /id: 'seewowidgets', name: '希沃桌面助手', accent: '#1D70F2'/.test(fs.readFileSync('themes.js', 'utf8'))],
+  ['v2.7.0-beta3-3: 一键下课在面板右下角（.widget 直属 + flex 尾行 flex-end，不塞标题栏）',
+    /* DOM：按钮必须已搬出 #titlebar（出现在 </header> 之后、缩放手柄之前） */
+    html.indexOf('id="btnFinishClass"') > html.indexOf('</header>') &&
+    html.indexOf('id="btnFinishClass"') < html.indexOf('id="resizeHandle"') &&
+    /\.finish-class-btn \{[\s\S]{0,600}?align-self: flex-end;[\s\S]{0,220}?margin: 0 18px 12px 0;/.test(css) &&
+    /* 旧的绝对定位/标题栏行内写法必须清掉（否则会压在磁贴上） */
+    !/\.finish-class-btn \{[\s\S]{0,600}?position: absolute;/.test(css) &&
+    !/\.finish-class-btn \{[\s\S]{0,600}?margin-left: 8px;/.test(css) &&
+    app.includes('function syncSeewoFinishClass()')],
   ['v2.7.0-beta3-2: 两套仿制外观默认钉死原版蓝（不被壁纸取色串色），手动选色仍可覆盖',
     app.includes('const SEEWO_BRAND_THEMES') &&
     app.includes("SEEWO_BRAND_THEMES.indexOf(currentTheme) >= 0 && !(config && config.colorMode === 'manual')") &&

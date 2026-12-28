@@ -1,6 +1,6 @@
 {
   "name": "fclasspal-mobile",
-  "version": "2.7.0-beta3-2",
+  "version": "2.7.0-beta3-3",
   "private": true,
   "description": "FClassPal 安卓壳（Capacitor）：复用桌面的 renderer/，产出一个真 .apk",
   "scripts": {
