@@ -214,10 +214,11 @@ body.lg-ready .glass-warp {
   z-index: -1;          /* 必须比 .glass-warp 的 z-index:0 低 */
   pointer-events: none;
   border-radius: inherit;
-  /* v2.7.0-beta4：拖动时壁纸靠 transform 平移（见 app.js repositionWallpaper），
-   * 常驻 will-change 让它一开始就是合成层 —— 不等到按下那一刻才临时提升，
-   * 否则抬手/落手各来一次图层提升，肉眼看就是一顿。 */
-  will-change: transform;
+  /* v2.7.0-beta4 热修：这里**绝不能**写 will-change: transform / transform。
+   * 一旦 .env-layer 被提升成独立合成层（或形成 Backdrop Root），.glass-warp 与
+   * 面板/磁贴上的所有 backdrop-filter 都会采不到它，用户看到的就是「模糊全部消失」。
+   * 壁纸重定位只能走 background-position（见 app.js repositionWallpaper）；
+   * 拖动闪已由 beginMoveSession/endMoveSession 会话合并 + pauseDrag 解决。 */
   background:
     radial-gradient(640px 480px at 18% 22%,
       rgba(96, 130, 255, 0.62) 0%, rgba(96, 130, 255, 0) 60%),

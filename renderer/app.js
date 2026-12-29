@@ -2456,23 +2456,14 @@ function applyWallpaper(info) {
 function repositionWallpaper() {
   const env = document.getElementById('envLayer');
   if (!env || !wallInfo || typeof wallInfo.ax !== 'number') return;
-  const dx = Math.round(wallInfo.ax - bounds.x);
-  const dy = Math.round(wallInfo.ay - bounds.y);
-  /* v2.7.0-beta4：重定位从"逐帧写 background-position"改成"逐帧挪合成层"。
-   * background-position 是绘制属性 —— 每帧都要把整张整屏尺寸的壁纸重新光栅一遍，
-   * 触摸拖动时（红外框事件率远高于帧率）主线程被这条重绘顶满，窗口位移于是
-   * 每一帧都落后于指针，看上去就是"拖起来发飘 + 一闪一闪"。
-   * translate3d 只改合成器的图层变换，不重绘、不重排；坐标取整数，避免半像素
-   * 让 GPU 再重采样一次（和 setPosition 取整同一个道理）。
-   * 实时底材（body.realtime）例外：那块画布自己按屏幕坐标裁帧、而且就住在
-   * env-layer 里，整层挪走会把画布一起带偏 → 那条路仍写 background-position。 */
-  if (document.body.classList.contains('realtime')) {
-    env.style.transform = 'none';
-    env.style.backgroundPosition = dx + 'px ' + dy + 'px';
-  } else {
-    env.style.backgroundPosition = '0px 0px';
-    env.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0)';
-  }
+  /* v2.7.0-beta4 热修：必须走 background-position，绝不给 .env-layer 写 transform。
+   * beta4 曾试图把壁纸重定位改成 translate3d + will-change:transform 以省重绘，
+   * 结果 .env-layer 被提升为独立合成层 / Backdrop Root，widget 里所有
+   * backdrop-filter（主玻璃、面板、磁贴）全部采不到背景 → 模糊全灭。
+   * 模糊优先于这点重绘开销；拖动闪靠会话合并 + pauseDrag 解决，不碰图层提升。 */
+  env.style.backgroundPosition =
+    (wallInfo.ax - bounds.x).toFixed(1) + 'px ' +
+    (wallInfo.ay - bounds.y).toFixed(1) + 'px';
 }
 
 /* 窗口移动/缩放时把"壁纸偏移"跟着重算。
@@ -2553,7 +2544,7 @@ function stopRealtimeBackdrop() {
   }
   rt.ctx = null;
   document.body.classList.remove('realtime');
-  repositionWallpaper();   // v2.7.0-beta4：退回静态壁纸时把平移量补回去（transform 归位）
+  repositionWallpaper();   // 退回静态壁纸时重算一次壁纸平移量
   if (typeof API.stopRealtime === 'function') {
     Promise.resolve(API.stopRealtime()).catch(() => {});
   }
@@ -2607,7 +2598,7 @@ async function startExternalRealtime(canvas) {
     if (!lit) {
       lit = true;
       document.body.classList.add('realtime');
-    repositionWallpaper();   // v2.7.0-beta4：底材换画布后壁纸层不再需要平移，这里归位
+    repositionWallpaper();   // 底材换画布后重算一次壁纸平移量
       updateRealtimeInfo('实时屏幕', 'ok');
     }
     img.src = f.dataUrl;         // 连续赋值会取消上一次解码，天然只留最新帧
@@ -2652,7 +2643,7 @@ async function startRealtimeBackdrop() {
     // 采集被系统掐断（显示器拔了 / 权限回收 / 会话切换）→ 干净地退回静态底材
     track.addEventListener('ended', () => stopRealtimeBackdrop());
     document.body.classList.add('realtime');
-    repositionWallpaper();   // v2.7.0-beta4：底材换画布后壁纸层不再需要平移，这里归位
+    repositionWallpaper();   // 底材换画布后重算一次壁纸平移量
     updateRealtimeInfo('实时桌面', 'ok');
     rt.raf = requestAnimationFrame(rtLoop);
     return true;
@@ -2678,7 +2669,7 @@ function stopRealtimeBackdropQuiet() {
   }
   rt.ctx = null;
   document.body.classList.remove('realtime');
-  repositionWallpaper();   // v2.7.0-beta4：退回静态壁纸时把平移量补回去（transform 归位）
+  repositionWallpaper();   // 退回静态壁纸时重算一次壁纸平移量
 }
 
 /* 把视频帧里"窗口矩形"那一块裁出来铺满 canvas。

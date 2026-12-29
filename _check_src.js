@@ -2186,11 +2186,21 @@ const checks = [
     /softEndDrag[\s\S]{0,400}?pauseDrag\(\)/.test(app) &&
     app.includes('if (!dragPausedId || e.pointerId !== dragPausedId) return;') &&
     app.includes('if (dragSession <= 0) beginMoveSession(null);')],
-  ['v2.7.0-beta4: 拖动时壁纸改走合成层平移（不再逐帧重绘整张整屏壁纸）',
-    app.includes("env.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0)'") &&
-    app.includes("env.style.backgroundPosition = '0px 0px';") &&
-    app.includes("if (document.body.classList.contains('realtime')) {") &&
-    css.includes('will-change: transform;')],
+  ['v2.7.0-beta4 热修: 壁纸层不提升合成层，模糊全部保留（.env-layer 无 will-change/transform，走 background-position）',
+    (() => {
+      /* 只取 .env-layer 声明块本身（去注释），避免与断言代码/注释里的字面量互相匹配 */
+      const s = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      const i = s.indexOf('.env-layer ' + '{');
+      const j = s.indexOf('}', i);
+      const block = i < 0 ? '' : s.slice(i, j < 0 ? s.length : j + 1);
+      return block.length > 0 &&
+        !block.includes('will-change:' + ' transform') &&
+        !block.includes('translate3d(');
+    })() &&
+    !app.includes("env.style.transform = 'translate3d(") &&
+    app.includes('env.style.backgroundPosition =') &&
+    /\(wallInfo\.ax - bounds\.x\)\.toFixed\(1\)/.test(app) &&
+    css.includes('v2.7.0-beta4 热修：这里**绝不能**写 will-change: transform / transform。')],
   ['v2.7.0-beta4: 设置界面展开/换页都有动画（折叠 grid 过渡 + 左栏换页淡入滑动 + 尊重减少动效）',
     /* 折叠：grid-template-rows 0fr→1fr（上面那条同源断言也核了），body 必须有 .set-group-inner 单子项 */
     app.includes("body.querySelectorAll('.set-group > .set-group-body')") &&
